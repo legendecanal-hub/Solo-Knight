@@ -1577,6 +1577,94 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     }
   }
 
+  // Niveau actuel : 1 brigands (0-350), 2 zombies (350-750), 3 deuxième journée (chevaliers maléfiques), 4 seigneur noir
+  function currentLevelIndex() {
+    if (boss || bossDefeated) return 4;
+    if (nightPhase === 3 || nightPhase === 4) return 2;
+    return nightsSurvived >= 1 ? 3 : 1;
+  }
+
+  function drawLevelIcon(kind, x, y, on) {
+    ctx.save();
+    ctx.translate(x, y);
+    if (kind === 0) {
+      // Brigand : dague
+      ctx.strokeStyle = on ? '#6b4a2a' : '#4a4a4a'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-8, 10); ctx.lineTo(-2, 4); ctx.stroke();
+      ctx.fillStyle = on ? '#c8ccd6' : '#7a7a7a';
+      ctx.beginPath(); ctx.moveTo(-4, 2); ctx.lineTo(10, -12); ctx.lineTo(12, -4); ctx.lineTo(0, 6); ctx.closePath(); ctx.fill();
+    } else if (kind === 1) {
+      // Zombie : tête verte
+      ctx.fillStyle = on ? '#7aa653' : '#6a7a6a';
+      ctx.beginPath(); ctx.arc(0, 2, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = on ? '#22301a' : '#2a2a2a';
+      ctx.beginPath(); ctx.arc(-5, -1, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(5, -1, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = on ? '#22301a' : '#2a2a2a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(-6, 8); ctx.lineTo(6, 8); ctx.stroke();
+    } else if (kind === 2) {
+      // Chevalier maléfique : heaume violet à cornes
+      ctx.fillStyle = on ? '#5a3a7a' : '#5a5a62';
+      ctx.beginPath(); ctx.arc(0, 2, 12, 0, Math.PI * 2); ctx.fill();
+      ctx.fillRect(-12, 2, 24, 8);
+      ctx.fillStyle = on ? '#8a6ab8' : '#8a8a92';
+      ctx.beginPath(); ctx.moveTo(-10, -6); ctx.lineTo(-18, -16); ctx.lineTo(-4, -10); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(10, -6); ctx.lineTo(18, -16); ctx.lineTo(4, -10); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = on ? '#1a1020' : '#26262c';
+      ctx.fillRect(-8, 0, 16, 4);
+    } else {
+      // Seigneur noir : heaume noir, cornes, visière rouge
+      ctx.fillStyle = on ? '#101016' : '#3a3a42';
+      ctx.beginPath(); ctx.moveTo(-12, 10); ctx.lineTo(12, 10); ctx.lineTo(8, -12); ctx.lineTo(-8, -12); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = on ? '#4d5468' : '#6a6a72';
+      ctx.beginPath(); ctx.moveTo(-8, -8); ctx.quadraticCurveTo(-18, -16, -14, -24); ctx.lineTo(-4, -12); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(8, -8); ctx.quadraticCurveTo(18, -16, 14, -24); ctx.lineTo(4, -12); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = on ? '#ff2a1a' : '#7a4040';
+      ctx.fillRect(-8, -2, 16, 3);
+    }
+    ctx.restore();
+  }
+
+  function drawLevelBadges(cur, hardcore) {
+    const r = 21, gap = 58, y = 54;
+    const xr = W - 46;
+    ctx.save();
+    ctx.textAlign = 'center';
+    for (let i = 0; i < 4; i++) {
+      const x = xr - (3 - i) * gap;
+      const reached = i + 1 <= cur;
+      const isCur = i + 1 === cur;
+      if (i < 3) {
+        // Maillons de chaîne : l'enchaînement des niveaux est le mode Hardcore
+        ctx.strokeStyle = hardcore ? '#ffd76a' : (i + 1 < cur ? '#b8a05a' : '#5a5348');
+        ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.ellipse(x + r + (gap - 2 * r) * 0.3, y, 7, 5, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(x + r + (gap - 2 * r) * 0.7, y, 7, 5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fillStyle = reached ? 'rgba(30, 26, 22, 0.88)' : 'rgba(16, 16, 16, 0.55)';
+      ctx.fill();
+      ctx.lineWidth = isCur ? 4 : 2.5;
+      ctx.strokeStyle = isCur ? '#ffd76a' : (reached ? '#b8c2d4' : '#5a5348');
+      if (isCur) { ctx.shadowColor = '#ffd76a'; ctx.shadowBlur = 14; }
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      drawLevelIcon(i, x, y, reached);
+      ctx.fillStyle = reached ? '#e8dcc8' : '#7a7266';
+      ctx.font = 'bold 15px Trebuchet MS';
+      ctx.fillText(String(i + 1), x, y + r + 16);
+    }
+    ctx.font = 'bold 20px Trebuchet MS';
+    if (hardcore) {
+      ctx.fillStyle = '#ffd76a';
+      ctx.fillText('MODE HARDCORE !', xr - gap * 1.5, y + r + 42);
+    } else {
+      ctx.fillStyle = '#c8bda6';
+      ctx.fillText(`Niveau ${cur} / 4 — enchaînez-les : Mode Hardcore !`, xr - gap * 1.5, y + r + 42);
+    }
+    ctx.restore();
+  }
+
   function draw() {
     ctx.save();
     if (shakeTime > 0) {
@@ -1721,6 +1809,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       ctx.fillText(`Score : ${score}  —  Vague : ${wave}`, CX, CY + 40);
       ctx.fillStyle = '#d9b26a';
       ctx.fillText('Appuyez sur Entrée pour rejouer', CX, CY + 120);
+      drawLevelBadges(currentLevelIndex(), bossDefeated);
     }
 
     if (gameState === 'menu') {
@@ -1739,6 +1828,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       ctx.fillStyle = '#a89880';
       ctx.font = '27px Trebuchet MS';
       ctx.fillText('Souris : viser  —  Clic / Espace : frapper  —  A : attaque rotative  —  E : tir à l\'arc', CX, CY + 104);
+      drawLevelBadges(currentLevelIndex(), false);
     }
     ctx.restore();
   }
