@@ -56,7 +56,7 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
   const MISS_COOLDOWN = 1.0;       // secondes après un coup raté
   const SWING_TIME = 0.06;         // durée du geste d'épée (très rapide)
   const SPEED_RAMP = 0.02;         // accélération progressive des brigands (+2 %/s)
-  const ARCHER_RANGE = 90;         // distance à laquelle un archer s'arrête pour tirer
+  const ARCHER_RANGE = 240;        // distance à laquelle un archer s'arrête pour tirer (loin du héros)
   const ARCHER_FIRE_INTERVAL = 1.4;
   const ENEMY_ARROW_SPEED = 320;
   const ORBIT_RADIUS = 280;        // rayon sur lequel les brigands tournent
@@ -304,12 +304,36 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
       const d = Math.hypot(b.x - knight.x, b.y - knight.y);
 
       if (b.state === 'in') {
+        // Les archers filent directement à leur distance de tir, sans orbiter
+        if (b.isArcher && b.arrowsLeft > 0 && d <= ARCHER_RANGE) {
+          b.state = 'shoot';
+          continue;
+        }
         // Avance en ligne droite jusqu'à l'anneau d'orbite
         b.x += Math.cos(b.angle) * b.speed * speedFactor * dt;
         b.y += Math.sin(b.angle) * b.speed * speedFactor * dt;
-        if (d <= ORBIT_RADIUS) {
+        if (!b.isArcher && d <= ORBIT_RADIUS) {
           b.state = 'orbit';
           b.orbitAng = Math.atan2(b.y - CY, b.x - CX);
+        }
+        continue;
+      }
+
+      if (b.state === 'shoot') {
+        // L'archer reste à distance et décoche sa salve complète
+        b.fireTimer -= dt;
+        if (b.fireTimer <= 0) {
+          const kdx = knight.x - b.x, kdy = knight.y - b.y;
+          const kd = Math.hypot(kdx, kdy) || 1;
+          eArrows.push({
+            x: b.x, y: b.y,
+            vx: kdx / kd * ENEMY_ARROW_SPEED,
+            vy: kdy / kd * ENEMY_ARROW_SPEED,
+            life: 4,
+          });
+          b.arrowsLeft--;
+          b.fireTimer = ARCHER_FIRE_INTERVAL;
+          if (b.arrowsLeft <= 0) b.state = 'approach';   // arc lâché : charge au corps à corps
         }
         continue;
       }
@@ -335,21 +359,9 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
         continue;
       }
 
-      // Archer à portée : s'arrête, décoche ses flèches, puis passe au corps à corps
+      // Sécurité : un archer qui retrouve une flèche et la distance s'arrête pour tirer
       if (b.isArcher && b.arrowsLeft > 0 && d <= ARCHER_RANGE) {
-        b.fireTimer -= dt;
-        if (b.fireTimer <= 0) {
-          const kdx = knight.x - b.x, kdy = knight.y - b.y;
-          const kd = Math.hypot(kdx, kdy) || 1;
-          eArrows.push({
-            x: b.x, y: b.y,
-            vx: kdx / kd * ENEMY_ARROW_SPEED,
-            vy: kdy / kd * ENEMY_ARROW_SPEED,
-            life: 4,
-          });
-          b.arrowsLeft--;
-          b.fireTimer = ARCHER_FIRE_INTERVAL;
-        }
+        b.state = 'shoot';
         continue;
       }
 

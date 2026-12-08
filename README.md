@@ -23,8 +23,8 @@ puis ouvrez http://localhost:8000.
 - **Coup réussi** → aucune pause : enchaînez les attaques !
 - Les brigands apparaissent aléatoirement à distance, **tournent d'abord autour du chevalier** sur un anneau, puis lancent leur **attaque en ligne droite**, avec une **vitesse variable** qui peut changer en cours de route.
 - Les brigands arrivent **progressivement plus vite** (+2 %/s) — la vitesse maximale a été augmentée.
-- Certains brigands sont des **archers** (environ **1 sur 15** au début, jusqu'à **1 sur 2** en difficulté maximale). Ils s'arrêtent à courte distance et décochent une salve : **1 flèche** (75 % → 50 %), **2 flèches** (18 % → 30 %) ou **3 flèches** (7 % → 20 %) — les proportions évoluent avec la difficulté. Après leur salve, ils **passent au corps à corps**.
-- Les **flèches ennemies peuvent être parées** d'un coup d'épée dans leur direction (+5 points chacune) — touchez l'archer pendant qu'il décoche sa flèche et vous parez du même coup.
+- Certains brigands sont des **archers** (environ **1 sur 15** au début, jusqu'à **1 sur 2** en difficulté maximale). Ils restent **très éloignés du héros** (~240 px), s'arrêtent et décochent leur salve prédéfinie : **1 flèche** (75 % → 50 %), **2 flèches** (18 % → 30 %) ou **3 flèches** (7 % → 20 %) — les proportions évoluent avec la difficulté. Une fois leurs flèches épuisées, ils **lâchent leur arc, redeviennent des brigands normaux et foncent au corps à corps**.
+- Les **flèches ennemies peuvent être parées** d'un coup d'épée dans leur direction (+5 points chacune). Les archers étant loin, la parade est votre principale défense contre eux — ou le tir à l'arc, dont les flèches les atteignent.
 - Un brigand qui vous touche **se replie rapidement en arrière** sur sa trajectoire, puis **revient à l'attaque**.
 - Surivez aux vagues, qui deviennent de plus en plus rapides. 5 vies.
 - Décor : une **clairière** avec un **arbre** dans un coin et un **chariot** dans l'autre.
