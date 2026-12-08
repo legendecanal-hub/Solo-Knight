@@ -16,8 +16,9 @@ puis ouvrez http://localhost:8000.
 
 - **Visez** avec la souris : l'épée suit le curseur.
 - **Cliquez** ou appuyez sur **Espace** pour frapper.
-- **E**, **clic droit** ou le **bouton 🏹 en bas à gauche de l'écran** : tir à l'arc — **3 usages maximum** par partie. Pendant 3 secondes, le chevalier décoche une flèche toutes les 0,28 s sur le brigand le plus proche : idéal quand il est débordé.
-- Au lancement, un **écran d'accueil** montre le chevalier en pleine bataille : des **hordes de brigands se précipitent sur lui à la vitesse de la difficulté maximale** et il les abat les uns après les autres ; **Entrée** (ou un clic) lance la partie, avec la difficulté qui repart du minimum et augmente normalement.
+- **A** ou le **bouton 🌀 en bas à gauche de l'écran** : **attaque rotative** — utilisable **à volonté**, mais suivie de **2 secondes de recharge pour toute nouvelle attaque** (épée, rotative et arc). Elle élimine **tous les ennemis et toutes les flèches** dans un rayon égal à **deux fois la portée de l'attaque normale**, sur **360°**.
+- **E**, **clic droit** ou le **bouton 🏹 en bas à gauche de l'écran** : tir à l'arc — **3 usages maximum** par partie. Pendant 3 secondes, le chevalier décoche une flèche toutes les 0,28 s sur le brigand le plus proche, et ses flèches **détruisent aussi les flèches ennemies** sur leur passage : idéal quand il est débordé.
+- Au lancement, un **écran d'accueil** montre le chevalier en pleine bataille : des **hordes de brigands se précipitent sur lui à la vitesse de la difficulté maximale** et il les abat les uns après les autres, **en utilisant aussi ses deux attaques spéciales** (rotative et tir à l'arc) ; **Entrée** (ou un clic) lance la partie, avec la difficulté qui repart du minimum et augmente normalement.
 - Le coup d'épée frappe un **arc de 45°** autour du chevalier, à **courte portée**, avec un **geste très rapide**.
 - **Coup raté** → 1 seconde de recharge (anneau de progression affiché).
 - **Coup réussi** → aucune pause : enchaînez les attaques !
