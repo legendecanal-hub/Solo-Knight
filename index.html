@@ -89,8 +89,13 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
   const BRIGAND_RADIUS = 28;
   const SPAWN_MIN_DIST = 640;
   const SPAWN_MAX_DIST = 860;
+  // Cibles du paramètre secret : le tronc de l'arbre et les roues du chariot
+  const SECRET_TREE = { x: 170, y: 210 };
+  const SECRET_CART = { x: W - 320, y: H - 320 };
 
   let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore, nightsSurvived;
+  // Paramètre secret : robotActive persiste d'une partie à l'autre une fois débloqué
+  let secretStage = 0, robotActive = false;
 
   function initWorld() {
     knight = { x: CX, y: CY, hp: MAX_HP, cooldown: 0, swingTime: 0, swingDir: 0, hitThisSwing: false,
@@ -122,6 +127,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     dawnThreshold = DAWN_SCORE;
     demoScore = 0;
     nightsSurvived = 0;
+    secretStage = 0;
   }
 
   function reset() {
@@ -543,12 +549,61 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       canvas.style.boxShadow = '0 0 18px 2px rgba(255, 215, 106, 0.55)';
       setTimeout(() => canvas.style.boxShadow = '', 120);
     } else {
-      // Raté : 1 seconde d'attente
+      // Raté : 1 seconde d'attente (le paramètre secret se cache dans les coups ratés)
+      checkSecretHit();
       knight.cooldown = MISS_COOLDOWN;
     }
   }
 
   function brigandRadius(b) { return b.isEvilKnight ? KNIGHT_RADIUS : BRIGAND_RADIUS; }
+
+  // Paramètre secret : viser successivement les deux roues du chariot puis le tronc de l'arbre
+  // déclenche le mode robot ; chaque touche est déguisée en coup raté (cooldown 1 s)
+  function aimedAtSecret(o) {
+    let diff = Math.atan2(o.y - knight.y, o.x - knight.x) - aim;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return Math.abs(diff) <= HALF_ARC;
+  }
+
+  function checkSecretHit() {
+    if (robotActive || secretStage >= 3) return;
+    if (secretStage <= 1) {
+      if (aimedAtSecret({ x: SECRET_CART.x + 24, y: SECRET_CART.y + 68 }) ||
+          aimedAtSecret({ x: SECRET_CART.x + 132, y: SECRET_CART.y + 68 })) secretStage++;
+    } else if (aimedAtSecret({ x: SECRET_TREE.x, y: SECRET_TREE.y + 62 })) {
+      secretStage++;
+      if (secretStage === 3) robotActive = true;
+    }
+  }
+
+  // Mode robot : le héros joue parfaitement (parade, épée, rotative, arc)
+  function updateRobot() {
+    let arrow = null, ad = Infinity;
+    for (const a of eArrows) {
+      const d = Math.hypot(a.x - knight.x, a.y - knight.y);
+      if (d <= SWORD_RANGE && d < ad) { ad = d; arrow = a; }
+    }
+    if (arrow) { aim = Math.atan2(arrow.y - knight.y, arrow.x - knight.x); attack(); return; }
+    let proche = 0;
+    for (const b of brigands) {
+      if (Math.hypot(b.x - knight.x, b.y - knight.y) <= SPIN_RANGE) proche++;
+    }
+    // Rotative réservée aux vraies urgences (verrou de 1,25 s sinon)
+    if (proche >= 5 || (proche >= 3 && knight.hp < MAX_HP)) spinAttack();
+    let target = null, td = Infinity;
+    for (const b of brigands) {
+      if (b.emerge > 0) continue;
+      const d = Math.hypot(b.x - knight.x, b.y - knight.y);
+      if (d < td) { td = d; target = b; }
+    }
+    if (target) {
+      aim = Math.atan2(target.y - knight.y, target.x - knight.x);
+      if (td <= SWORD_RANGE + brigandRadius(target)) attack();
+    }
+    if (knight.ultUses > 0 && knight.ultTime <= 0 &&
+        (brigands.length >= 9 || (knight.hp < MAX_HP && brigands.length >= 6))) activateUlt();
+  }
 
   // Deux cœurs perdus en moins d'une seconde : le héros est immunisé 1 seconde
   function hurtKnight() {
@@ -617,6 +672,9 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     timeAlive += dt;
     if (knight.cooldown > 0) knight.cooldown = Math.max(0, knight.cooldown - dt);
     if (knight.immuneTime > 0) knight.immuneTime = Math.max(0, knight.immuneTime - dt);
+
+    // Mode robot : le héros se défend tout seul
+    if (robotActive) updateRobot();
 
     // Tir à l'arc : une flèche sur le brigand le plus proche à intervalle régulier
     if (knight.ultTime > 0) {
