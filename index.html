@@ -92,8 +92,15 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
   // Cibles du paramètre secret : le tronc de l'arbre et les roues du chariot
   const SECRET_TREE = { x: 170, y: 210 };
   const SECRET_CART = { x: W - 320, y: H - 320 };
+  const BOSS_RADIUS = Math.round(KNIGHT_RADIUS * 1.5); // le seigneur noir : 1,5 fois la taille du héros
+  const BOSS_DUEL_TIME = 1.5;      // fenêtre pour contrer (rotative ou deux coups normaux)
+  const BOSS_INTRO_TIME = 4.0;     // tournoiement téléportant du début de combat
+  const BOSS_DUEL_DIST = 210;      // apparition « juste devant » le héros
+  const BOSS_ESCAPE_DIST = 680;    // téléportation hors de portée
+  const BOSS_SPEED_MULT = 1.5;     // charge frontale : 1,5 fois la vitesse d'un chevalier maléfique
+  const RAY_SPEED = 640;
 
-  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore, nightsSurvived;
+  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore, nightsSurvived, boss, spheres, evilKills, bossDefeated, bossMsgTime, bossMsg;
   // Paramètre secret : robotActive persiste d'une partie à l'autre une fois débloqué
   let secretStage = 0, robotActive = false;
 
@@ -128,6 +135,12 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     demoScore = 0;
     nightsSurvived = 0;
     secretStage = 0;
+    boss = null;
+    spheres = [];
+    evilKills = 0;
+    bossDefeated = false;
+    bossMsgTime = 0;
+    bossMsg = '';
   }
 
   function reset() {
@@ -304,7 +317,11 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     effects = effects.filter(e => e.life > 0);
   }
 
-  function spawnInterval() { return Math.max(0.55, 1.6 - wave * 0.09); }
+  function spawnInterval() {
+    // À partir de la deuxième journée : moins de brigands pour souffler entre chevaliers maléfiques et archers
+    const base = Math.max(0.55, 1.6 - wave * 0.09);
+    return nightsSurvived >= 1 ? base * 1.7 : base;
+  }
 
   function difficulty() { return Math.min(1, timeAlive / 120); }
 
@@ -434,12 +451,17 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
         b.hp -= 2;
         b.stunTime = 1.5;
         b.hurtTime = 0.25;
+        if (b.hp <= 0) registerEvilKill();
         if (gameState === 'playing') score += 10;
       } else if (gameState === 'playing') {
         score += 10;
       }
     }
     brigands = brigands.filter(b => !targets.includes(b) || (b.isEvilKnight && b.hp > 0));
+    // La rotative contraint le seigneur noir s'il est dans le rayon
+    if (boss && Math.hypot(boss.x - knight.x, boss.y - knight.y) <= SPIN_RANGE + boss.radius) {
+      hitBoss(true);
+    }
     // Les ennemis hors du cercle sont repoussés jusqu'à la bordure de l'arène
     for (const b of brigands) {
       const dx = b.x - knight.x, dy = b.y - knight.y;
@@ -520,7 +542,20 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     }
     eArrows = eArrows.filter(a => a.life > 0);
 
-    if (targets.length > 0 || parried.length > 0) {
+    // Coup sur le seigneur noir : la rotative le contraint, ou deux coups normaux en moins de 1,5 s
+    let bossHit = false;
+    if (boss) {
+      const bdx = boss.x - knight.x, bdy = boss.y - knight.y;
+      const bd = Math.hypot(bdx, bdy);
+      if (bd <= SWORD_RANGE + boss.radius) {
+        let bdiff = Math.atan2(bdy, bdx) - aim;
+        while (bdiff > Math.PI) bdiff -= Math.PI * 2;
+        while (bdiff < -Math.PI) bdiff += Math.PI * 2;
+        if (Math.abs(bdiff) <= HALF_ARC + 0.12) bossHit = hitBoss(false);
+      }
+    }
+
+    if (targets.length > 0 || parried.length > 0 || bossHit) {
       // Réussite : pas de cooldown, on peut enchaîner
       knight.hitThisSwing = true;
       for (const b of targets) {
@@ -542,6 +577,8 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
             b.state = 'retreat';
             b.retreatSpeed = 620 + Math.random() * 140;
             b.retreatDist = 260 + Math.random() * 140;
+          } else {
+            registerEvilKill();
           }
         }
       }
@@ -585,6 +622,14 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       if (d <= SWORD_RANGE && d < ad) { ad = d; arrow = a; }
     }
     if (arrow) { aim = Math.atan2(arrow.y - knight.y, arrow.x - knight.x); attack(); return; }
+    if (boss) {
+      const bd = Math.hypot(boss.x - knight.x, boss.y - knight.y);
+      if (bd <= SWORD_RANGE + boss.radius) {
+        aim = Math.atan2(boss.y - knight.y, boss.x - knight.x);
+        attack();
+        return;
+      }
+    }
     let proche = 0;
     for (const b of brigands) {
       if (Math.hypot(b.x - knight.x, b.y - knight.y) <= SPIN_RANGE) proche++;
@@ -620,7 +665,247 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     return true;
   }
 
+  // ----- Le seigneur noir : boss déclenché après cinq chevaliers maléfiques vaincus -----
+
+  function registerEvilKill() {
+    evilKills++;
+    if (gameState === 'playing' && !boss && !bossDefeated && evilKills >= 5) spawnBoss();
+  }
+
+  function summonEvilKnight(x, y) {
+    brigands.push({
+      x, y, spawnX: x, spawnY: y,
+      angle: Math.atan2(knight.y - y, knight.x - x),
+      speed: (100 + Math.random() * 140 + wave * 10) * ZOMBIE_SPEED_MULT,
+      changeAt: 1.5 + Math.random() * 4,
+      newSpeed: 0,
+      hurtTime: 0,
+      bob: Math.random() * Math.PI * 2,
+      state: 'in',
+      orbitAng: Math.atan2(y - CY, x - CX),
+      orbitDir: Math.random() < 0.5 ? -1 : 1,
+      orbitTime: ORBIT_TIME_MIN + Math.random() * (ORBIT_TIME_MAX - ORBIT_TIME_MIN),
+      retreatSpeed: 0,
+      retreatDist: 0,
+      targeted: false,
+      isArcher: false,
+      arrowsLeft: 0,
+      fireTimer: 0,
+      isZombie: false,
+      isEvilKnight: true,
+      hp: EVIL_KNIGHT_HP,
+      teleTimer: 4 + Math.random() * 4,
+      speedMult: 1,
+      dashTimer: 1.5 + Math.random() * 2.5,
+      orbitR: ORBIT_RADIUS,
+      wob: Math.random() * Math.PI * 2,
+      wobFreq: 0.6 + Math.random() * 1.2,
+      stunTime: 0,
+      shieldTime: 0,
+    });
+    const b = brigands[brigands.length - 1];
+    b.newSpeed = (90 + Math.random() * 190 + wave * 10) * ZOMBIE_SPEED_MULT;
+    spawnEffect(x, y, '#b06aff', 30, 360);
+  }
+
+  function spawnBoss() {
+    const ang = Math.random() * Math.PI * 2;
+    const x = knight.x + Math.cos(ang) * BOSS_ESCAPE_DIST;
+    const y = knight.y + Math.sin(ang) * BOSS_ESCAPE_DIST;
+    boss = {
+      x, y, radius: BOSS_RADIUS,
+      speed: (100 + Math.random() * 140 + wave * 10) * ZOMBIE_SPEED_MULT * BOSS_SPEED_MULT,
+      phase: 'intro', phaseTimer: BOSS_INTRO_TIME,
+      duelTimer: 0, duelRound: 0, counters: 0, recentHits: 0, lastHitTime: -9,
+      teleportTimer: 1, hurtTime: 0, bob: 0, cape: Math.random() * Math.PI * 2, dead: false,
+    };
+    bossMsg = 'Le seigneur noir arrive !';
+    bossMsgTime = 3.5;
+    shakeTime = 0.5;
+    spawnEffect(x, y, '#8a0f0f', 60, 520);
+  }
+
+  function bossEscape() {
+    const ta = Math.random() * Math.PI * 2;
+    spawnEffect(boss.x, boss.y, '#8a0f0f', 16, 300);
+    boss.x = knight.x + Math.cos(ta) * BOSS_ESCAPE_DIST;
+    boss.y = knight.y + Math.sin(ta) * BOSS_ESCAPE_DIST;
+    spawnEffect(boss.x, boss.y, '#8a0f0f', 16, 300);
+  }
+
+  function startDuelRound() {
+    const ta = Math.random() * Math.PI * 2;
+    spawnEffect(boss.x, boss.y, '#8a0f0f', 16, 300);
+    boss.x = knight.x + Math.cos(ta) * BOSS_DUEL_DIST;
+    boss.y = knight.y + Math.sin(ta) * BOSS_DUEL_DIST;
+    spawnEffect(boss.x, boss.y, '#8a0f0f', 16, 300);
+    boss.duelTimer = BOSS_DUEL_TIME;
+    boss.recentHits = 0;
+  }
+
+  function afterDuelRound(countered) {
+    if (countered) {
+      spawnEffect(boss.x, boss.y, '#ffd76a', 24, 320);
+      if (gameState === 'playing') score += 10;
+      if (boss.phase === 'duel') {
+        boss.duelRound++;
+        if (boss.duelRound >= 3) { enterSummon(); return; }
+      } else {
+        boss.counters++;
+        if (boss.phase === 'duel2' && boss.counters >= 3) { enterFinal(); return; }
+        if (boss.phase === 'final' && boss.counters >= 3) { defeatBoss(); return; }
+      }
+    } else if (boss.phase === 'duel') {
+      boss.duelRound++;
+      if (boss.duelRound >= 3) { enterSummon(); return; }
+    }
+    // En phase finale, chaque round de duel est suivi d'une charge frontale
+    if (boss.phase === 'final') { boss.phase = 'charge'; return; }
+    startDuelRound();
+  }
+
+  function hitBoss(isSpin) {
+    boss.hurtTime = 0.3;
+    spawnEffect(boss.x, boss.y, '#ffd76a', 16, 300);
+    if (gameState === 'playing') score += 5;
+    if (boss.phase !== 'duel' && boss.phase !== 'duel2' && boss.phase !== 'final') return true;
+    if (isSpin) { afterDuelRound(true); return true; }
+    // Deux coups normaux en moins de 1,5 s contraignent le seigneur noir
+    if (timeAlive - boss.lastHitTime <= BOSS_DUEL_TIME) boss.recentHits++;
+    else boss.recentHits = 1;
+    boss.lastHitTime = timeAlive;
+    if (boss.recentHits >= 2) { boss.recentHits = 0; afterDuelRound(true); }
+    return true;
+  }
+
+  function enterSummon() {
+    boss.phase = 'summon2';
+    bossMsg = 'Le seigneur noir invoque ses chevaliers !';
+    bossMsgTime = 3;
+    summonEvilKnight(boss.x - 50, boss.y);
+    summonEvilKnight(boss.x + 50, boss.y);
+  }
+
+  function enterFinal() {
+    boss.phase = 'final';
+    boss.counters = 0;
+    bossMsg = 'Des sphères maudites apparaissent !';
+    bossMsgTime = 3;
+    spheres = [];
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      spheres.push({
+        x: knight.x + Math.cos(a) * 480,
+        y: knight.y + Math.sin(a) * 480,
+        fireTimer: 6 + Math.random() * 10,
+        bob: Math.random() * Math.PI * 2,
+      });
+      spawnEffect(spheres[i].x, spheres[i].y, '#ff3b2f', 20, 300);
+    }
+    startDuelRound();
+  }
+
+  function defeatBoss() {
+    bossMsg = 'Le seigneur noir est vaincu !';
+    bossMsgTime = 4;
+    spawnEffect(boss.x, boss.y, '#ffd76a', 80, 560);
+    for (const s of spheres) spawnEffect(s.x, s.y, '#ff3b2f', 20, 300);
+    spheres = [];
+    shakeTime = 0.6;
+    if (gameState === 'playing') score += 150;
+    bossDefeated = true;
+    boss = null;
+  }
+
+  function updateBoss(dt) {
+    if (!boss) return;
+    boss.bob += dt * 6;
+    boss.cape += dt * 2;
+    if (boss.hurtTime > 0) boss.hurtTime -= dt;
+    const d = Math.hypot(boss.x - knight.x, boss.y - knight.y);
+
+    if (boss.phase === 'intro') {
+      // Il tourne autour du héros en se téléportant au hasard pour le déstabiliser
+      boss.teleportTimer -= dt;
+      if (boss.teleportTimer <= 0) {
+        boss.teleportTimer = 0.8 + Math.random() * 0.5;
+        const ta = Math.random() * Math.PI * 2;
+        const td = 320 + Math.random() * 320;
+        spawnEffect(boss.x, boss.y, '#8a0f0f', 14, 300);
+        boss.x = knight.x + Math.cos(ta) * td;
+        boss.y = knight.y + Math.sin(ta) * td;
+        spawnEffect(boss.x, boss.y, '#8a0f0f', 14, 300);
+      }
+      boss.phaseTimer -= dt;
+      if (boss.phaseTimer <= 0) { boss.phase = 'duel'; startDuelRound(); }
+      return;
+    }
+
+    if (boss.phase === 'summon2' || boss.phase === 'summon1') {
+      // Le boss surveille de loin : les chevaliers maléfiques combattent à sa place
+      boss.x = knight.x + Math.cos(timeAlive * 0.4) * 560;
+      boss.y = knight.y + Math.sin(timeAlive * 0.4) * 560;
+      if (!brigands.some(b => b.isEvilKnight)) {
+        if (boss.phase === 'summon2') {
+          boss.phase = 'summon1';
+          summonEvilKnight(boss.x, boss.y);
+        } else {
+          boss.phase = 'duel2';
+          boss.counters = 0;
+          bossMsg = "Le seigneur noir passe à l'attaque !";
+          bossMsgTime = 3;
+          startDuelRound();
+        }
+      }
+      return;
+    }
+
+    if (boss.phase === 'charge') {
+      // Charge frontale à 1,5 fois la vitesse d'un chevalier maléfique
+      const a = Math.atan2(knight.y - boss.y, knight.x - boss.x);
+      boss.x += Math.cos(a) * boss.speed * dt;
+      boss.y += Math.sin(a) * boss.speed * dt;
+      if (d < KNIGHT_RADIUS + boss.radius) {
+        hurtKnight();
+        shakeTime = 0.4;
+        spawnEffect(knight.x, knight.y, '#8a0f0f', 36, 380);
+        bossEscape();
+        boss.phase = 'final';
+        startDuelRound();
+      }
+      return;
+    }
+
+    // Duel : s'il n'est pas contré dans la fenêtre, attaque lourde (un cœur) puis repli
+    if (boss.phase === 'duel' || boss.phase === 'duel2' || boss.phase === 'final') {
+      boss.duelTimer -= dt;
+      if (boss.duelTimer <= 0) {
+        hurtKnight();
+        shakeTime = 0.4;
+        spawnEffect(knight.x, knight.y, '#8a0f0f', 36, 380);
+        bossEscape();
+        afterDuelRound(false);
+      }
+    }
+  }
+
+  function updateSpheres(dt) {
+    for (const s of spheres) {
+      s.bob += dt * 4;
+      s.fireTimer -= dt;
+      if (s.fireTimer <= 0) {
+        // Rayon toutes les 10 à 25 secondes : un cœur, contrable d'un coup normal
+        s.fireTimer = 10 + Math.random() * 15;
+        const kdx = knight.x - s.x, kdy = knight.y - s.y;
+        const kd = Math.hypot(kdx, kdy) || 1;
+        eArrows.push({ x: s.x, y: s.y, vx: kdx / kd * RAY_SPEED, vy: kdy / kd * RAY_SPEED, life: 4, isRay: true });
+        spawnEffect(s.x, s.y, '#ff3b2f', 14, 240);
+      }
+    }
+  }
+
   function updateNightCycle(dt, curScore, isDemo) {
+    if (boss) return;
     if (nightPhase === 0 && curScore >= nightThreshold) {
       nightPhase = 1;
       nightMsgTime = 3;
@@ -693,11 +978,16 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
 
     // Apparition des brigands : stoppée dès que la nuit se prépare ou que l'aube arrive
     spawnTimer -= dt;
-    if (spawnTimer <= 0 && (nightPhase === 0 || nightPhase === 3)) { spawnBrigand(); spawnTimer = spawnInterval(); }
+    if (spawnTimer <= 0 && (nightPhase === 0 || nightPhase === 3) && !boss) { spawnBrigand(); spawnTimer = spawnInterval(); }
 
     // Cycle jour / nuit / aube partagé par le jeu et la démo
     updateNightCycle(dt, score, false);
     if (nightMsgTime > 0) nightMsgTime -= dt;
+    if (bossMsgTime > 0) bossMsgTime -= dt;
+
+    // Le seigneur noir et ses sphères maudites
+    updateBoss(dt);
+    updateSpheres(dt);
 
     // Déplacement rectiligne, vitesse variable, accélération progressive
     const speedFactor = 1 + timeAlive * SPEED_RAMP;
@@ -929,6 +1219,61 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       a.life -= dt;
     }
     arrows = arrows.filter(a => a.life > 0);
+  }
+
+  function drawBoss() {
+    if (!boss) return;
+    const s = BOSS_RADIUS / KNIGHT_RADIUS;
+    ctx.save();
+    ctx.translate(boss.x, boss.y);
+    ctx.scale(s, s);
+
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.beginPath(); ctx.ellipse(0, 40, 46, 16, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Cape déchirée
+    ctx.fillStyle = '#1a1016';
+    ctx.beginPath();
+    ctx.moveTo(-26, -18);
+    for (let i = 0; i <= 6; i++) {
+      const px = -26 + i * 52 / 6;
+      const py = 62 + Math.sin(boss.cape + i * 1.7) * 6 + (i % 2 === 0 ? 0 : -10);
+      ctx.lineTo(px, py);
+    }
+    ctx.lineTo(26, -18);
+    ctx.closePath();
+    ctx.fill();
+
+    // Armure entièrement noire
+    ctx.fillStyle = boss.hurtTime > 0 ? '#6a2030' : '#16161c';
+    ctx.beginPath(); ctx.roundRect(-26, -16, 52, 60, 12); ctx.fill();
+    ctx.strokeStyle = '#2e2e3a'; ctx.lineWidth = 3;
+    ctx.strokeRect(-26, -16, 52, 60);
+    // Casque à cornes
+    ctx.fillStyle = '#0d0d12';
+    ctx.beginPath(); ctx.arc(0, -28, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#3a3a48';
+    ctx.beginPath(); ctx.moveTo(-22, -40); ctx.lineTo(-34, -56); ctx.lineTo(-16, -46); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(22, -40); ctx.lineTo(34, -56); ctx.lineTo(16, -46); ctx.closePath(); ctx.fill();
+    // Yeux rouges et épée sombre
+    ctx.fillStyle = '#ff2a1a';
+    ctx.fillRect(-14, -32, 10, 5);
+    ctx.fillRect(4, -32, 10, 5);
+    ctx.strokeStyle = '#8a2030'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(18, 10); ctx.lineTo(52, -34);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSpheres() {
+    for (const s of spheres) {
+      const pulse = 1 + Math.sin(s.bob) * 0.12;
+      ctx.fillStyle = 'rgba(20, 8, 12, 0.9)';
+      ctx.beginPath(); ctx.arc(s.x, s.y, 22 * pulse, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ff3b2f';
+      ctx.beginPath(); ctx.arc(s.x, s.y, 9 * pulse, 0, Math.PI * 2); ctx.fill();
+    }
   }
 
   function drawKnight() {
@@ -1226,8 +1571,16 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       ctx.fillRect(-10, -10, W + 20, H + 20);
     }
 
+    // Le ciel s'embrase en rouge quand le seigneur noir est là
+    if (boss) {
+      ctx.fillStyle = 'rgba(130, 15, 15, 0.32)';
+      ctx.fillRect(-10, -10, W + 20, H + 20);
+    }
+
     drawAimArc();
     for (const b of brigands) drawBrigand(b);
+    drawSpheres();
+    drawBoss();
     drawKnight();
 
     for (const e of effects) {
@@ -1252,15 +1605,28 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
 
     for (const a of eArrows) {
       const ang = Math.atan2(a.vy, a.vx);
-      ctx.strokeStyle = '#e06a5a'; ctx.lineWidth = 9; ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(a.x - Math.cos(ang) * 52, a.y - Math.sin(ang) * 52);
-      ctx.lineTo(a.x, a.y);
-      ctx.stroke();
-      ctx.fillStyle = '#ff8878';
-      ctx.beginPath();
-      ctx.arc(a.x, a.y, 10, 0, Math.PI * 2);
-      ctx.fill();
+      if (a.isRay) {
+        // Rayon de sphère : faisceau rouge épais
+        ctx.strokeStyle = '#ff2a1a'; ctx.lineWidth = 16; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.x - Math.cos(ang) * 90, a.y - Math.sin(ang) * 90);
+        ctx.lineTo(a.x, a.y);
+        ctx.stroke();
+        ctx.fillStyle = '#ffb0a0';
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 13, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#e06a5a'; ctx.lineWidth = 9; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(a.x - Math.cos(ang) * 52, a.y - Math.sin(ang) * 52);
+        ctx.lineTo(a.x, a.y);
+        ctx.stroke();
+        ctx.fillStyle = '#ff8878';
+        ctx.beginPath();
+        ctx.arc(a.x, a.y, 10, 0, Math.PI * 2);
+        ctx.fill();
+      }
     }
 
     if ((knight.cooldown > 0 || knight.attackLock > 0) && gameState === 'playing' && !gameOver) {
@@ -1282,6 +1648,15 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       } else {
         ctx.fillText('La nuit tombe... Les zombies sortent de terre !', CX, CY - 200);
       }
+      ctx.globalAlpha = 1;
+    }
+
+    if (bossMsgTime > 0 && gameState === 'playing' && !gameOver) {
+      ctx.globalAlpha = Math.min(1, bossMsgTime / 0.8);
+      ctx.fillStyle = '#ff5a4a';
+      ctx.font = 'bold 58px Trebuchet MS';
+      ctx.textAlign = 'center';
+      ctx.fillText(bossMsg, CX, CY - 260);
       ctx.globalAlpha = 1;
     }
 
