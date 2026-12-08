@@ -16,10 +16,11 @@ puis ouvrez http://localhost:8000.
 
 - **Visez** avec la souris : l'épée suit le curseur.
 - **Cliquez** ou appuyez sur **Espace** pour frapper.
-- Le coup d'épée frappe un **arc de 45°** autour du chevalier, à **courte portée**, avec un **geste rapide**.
+- **E** ou **clic droit** : tir à l'arc — **3 usages maximum** par partie. Pendant 3 secondes, le chevalier décoche une flèche toutes les 0,28 s sur le brigand le plus proche : idéal quand il est débordé.
+- Le coup d'épée frappe un **arc de 45°** autour du chevalier, à **courte portée**, avec un **geste très rapide**.
 - **Coup raté** → 1 seconde de recharge (anneau de progression affiché).
 - **Coup réussi** → aucune pause : enchaînez les attaques !
-- Les brigands apparaissent aléatoirement à distance et avancent en **ligne droite** vers vous, avec une **vitesse variable** qui peut changer en cours de route.
+- Les brigands apparaissent aléatoirement à distance, **tournent d'abord autour du chevalier** sur un anneau, puis lancent leur **attaque en ligne droite**, avec une **vitesse variable** qui peut changer en cours de route.
 - Un brigand qui vous touche **se replie rapidement en arrière** sur sa trajectoire, puis **revient à l'attaque**.
 - Les brigands arrivent **progressivement plus vite** au fil du temps.
 - Surivez aux vagues, qui deviennent de plus en plus rapides. 5 vies.

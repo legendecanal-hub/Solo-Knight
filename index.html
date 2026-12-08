@@ -24,9 +24,10 @@
   <span>Vies : <span id="hearts" class="hearts">❤❤❤❤❤</span></span>
   <span>Score : <span id="score">0</span></span>
   <span>Vague : <span id="wave">1</span></span>
+  <span>Arc : <span id="charges">🏹🏹🏹</span></span>
 </div>
 <canvas id="game" width="800" height="600"></canvas>
-<div id="help">Visez avec la souris et cliquez (ou Espace) pour frapper.<br>
+<div id="help">Visez avec la souris et cliquez (ou Espace) pour frapper — E ou clic droit : tir à l'arc (3 usages).<br>
 Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les coups !</div>
 
 <script>
@@ -41,19 +42,28 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
   const SWORD_ARC = Math.PI / 4;   // 45 degrés
   const HALF_ARC = SWORD_ARC / 2;
   const MISS_COOLDOWN = 1.0;       // secondes après un coup raté
-  const SWING_TIME = 0.09;         // durée du geste d'épée (rapide)
+  const SWING_TIME = 0.06;         // durée du geste d'épée (très rapide)
   const SPEED_RAMP = 0.012;        // accélération progressive des brigands (+1,2 %/s)
+  const ORBIT_RADIUS = 280;        // rayon sur lequel les brigands tournent
+  const ORBIT_TIME_MIN = 1.5;
+  const ORBIT_TIME_MAX = 3.5;
+  const ULT_DURATION = 3.0;        // durée du tir à l'arc
+  const ULT_MAX_USES = 3;
+  const ULT_FIRE_INTERVAL = 0.28;  // une flèche toutes les 0,28 s
+  const ARROW_SPEED = 650;
   const KNIGHT_RADIUS = 18;
   const BRIGAND_RADIUS = 14;
   const SPAWN_MIN_DIST = 320;
   const SPAWN_MAX_DIST = 430;
 
-  let knight, brigands, effects, aim, mouseInside, gameOver, score, wave, timeAlive, spawnTimer, waveTimer, running, lastTime, shakeTime;
+  let knight, brigands, effects, arrows, aim, mouseInside, gameOver, score, wave, timeAlive, spawnTimer, waveTimer, running, lastTime, shakeTime;
 
   function reset() {
-    knight = { x: CX, y: CY, hp: MAX_HP, cooldown: 0, swingTime: 0, swingDir: 0, hitThisSwing: false };
+    knight = { x: CX, y: CY, hp: MAX_HP, cooldown: 0, swingTime: 0, swingDir: 0, hitThisSwing: false,
+               ultUses: ULT_MAX_USES, ultTime: 0, ultFire: 0 };
     brigands = [];
     effects = [];
+    arrows = [];
     aim = -Math.PI / 2;
     mouseInside = true;
     gameOver = false;
@@ -82,12 +92,34 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
       newSpeed: 0,
       hurtTime: 0,
       bob: Math.random() * Math.PI * 2,
-      state: 'approach',
+      state: 'in',
+      orbitAng: 0,
+      orbitDir: Math.random() < 0.5 ? -1 : 1,
+      orbitTime: ORBIT_TIME_MIN + Math.random() * (ORBIT_TIME_MAX - ORBIT_TIME_MIN),
       retreatSpeed: 0,
       retreatDist: 0,
+      targeted: false,
     });
     const b = brigands[brigands.length - 1];
     b.newSpeed = 40 + Math.random() * 90 + wave * 4;
+  }
+
+  function activateUlt() {
+    if (gameOver || knight.ultUses <= 0 || knight.ultTime > 0) return;
+    knight.ultUses--;
+    knight.ultTime = ULT_DURATION;
+    knight.ultFire = 0;
+    spawnEffect(CX, CY, '#ffe9a8', 22, 220);
+  }
+
+  function fireArrow() {
+    const candidates = brigands.filter(b => !b.targeted && !b.dead);
+    if (!candidates.length) return;
+    candidates.sort((a, b) =>
+      Math.hypot(a.x - CX, a.y - CY) - Math.hypot(b.x - CX, b.y - CY));
+    const t = candidates[0];
+    t.targeted = true;
+    arrows.push({ x: CX, y: CY - 6, vx: 0, vy: 0, target: t, life: 2.0 });
   }
 
   function spawnEffect(x, y, color, n, speed) {
@@ -134,6 +166,13 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
   function update(dt) {
     timeAlive += dt;
     if (knight.cooldown > 0) knight.cooldown = Math.max(0, knight.cooldown - dt);
+
+    // Tir à l'arc : une flèche sur le brigand le plus proche à intervalle régulier
+    if (knight.ultTime > 0) {
+      knight.ultTime -= dt;
+      knight.ultFire -= dt;
+      if (knight.ultFire <= 0) { fireArrow(); knight.ultFire = ULT_FIRE_INTERVAL; }
+    }
     if (knight.swingTime > 0) knight.swingTime -= dt;
     if (shakeTime > 0) shakeTime -= dt;
 
@@ -154,6 +193,30 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
       if (b.hurtTime > 0) b.hurtTime -= dt;
 
       const d = Math.hypot(b.x - knight.x, b.y - knight.y);
+
+      if (b.state === 'in') {
+        // Avance en ligne droite jusqu'à l'anneau d'orbite
+        b.x += Math.cos(b.angle) * b.speed * speedFactor * dt;
+        b.y += Math.sin(b.angle) * b.speed * speedFactor * dt;
+        if (d <= ORBIT_RADIUS) {
+          b.state = 'orbit';
+          b.orbitAng = Math.atan2(b.y - CY, b.x - CX);
+        }
+        continue;
+      }
+
+      if (b.state === 'orbit') {
+        // Tourne autour du chevalier, puis trajectoire rectiligne d'attaque
+        b.orbitTime -= dt;
+        b.orbitAng += (b.speed * speedFactor) / ORBIT_RADIUS * b.orbitDir * dt;
+        b.x = knight.x + Math.cos(b.orbitAng) * ORBIT_RADIUS;
+        b.y = knight.y + Math.sin(b.orbitAng) * ORBIT_RADIUS;
+        if (b.orbitTime <= 0) {
+          b.state = 'approach';
+          b.angle = Math.atan2(knight.y - b.y, knight.x - b.x);
+        }
+        continue;
+      }
 
       if (b.state === 'retreat') {
         // Repli rapide en arrière sur sa trajectoire, puis nouvelle attaque
@@ -181,6 +244,25 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
 
     for (const e of effects) { e.x += e.vx * dt; e.y += e.vy * dt; e.life -= dt; }
     effects = effects.filter(e => e.life > 0);
+
+    for (const a of arrows) {
+      if (a.target && !a.target.dead) {
+        const dx = a.target.x - a.x, dy = a.target.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1;
+        a.vx = dx / dist * ARROW_SPEED;
+        a.vy = dy / dist * ARROW_SPEED;
+        if (dist < 14) {
+          a.target.dead = true;
+          a.target = null;
+          score += 10;
+          spawnEffect(a.x, a.y, '#ffe9a8', 8, 120);
+        }
+      }
+      a.x += a.vx * dt;
+      a.y += a.vy * dt;
+      a.life -= dt;
+    }
+    arrows = arrows.filter(a => a.life > 0);
   }
 
   function drawKnight() {
@@ -202,35 +284,55 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
     ctx.moveTo(CX - 6, CY - 2); ctx.lineTo(CX + 6, CY - 2); ctx.lineTo(CX + 6, CY + 8);
     ctx.lineTo(CX, CY + 14); ctx.lineTo(CX - 6, CY + 8); ctx.closePath(); ctx.fill();
 
-    // Épée : suit la souris, s'anime pendant le coup
-    const dir = knight.swingTime > 0 ? knight.swingDir : aim;
-    const swing = knight.swingTime > 0 ? (knight.swingTime / SWING_TIME) : 0;
-    const swordDir = dir + (swing * 2 - 1) * HALF_ARC * 1.2;
-    const blade = SWORD_RANGE * 0.75;
-
-    // Traînée d'arc pendant le coup
-    if (knight.swingTime > 0) {
-      ctx.strokeStyle = 'rgba(255, 235, 180, 0.7)';
-      ctx.lineWidth = 4;
+    if (knight.ultTime > 0) {
+      // Arc bandé pendant le tir à l'arc
+      const bowDir = aim;
+      ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 4; ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(CX, CY, blade, swordDir - 0.9, swordDir + 0.25);
+      ctx.arc(CX + Math.cos(bowDir) * 14, CY + Math.sin(bowDir) * 14, 16,
+              bowDir - Math.PI / 2.6, bowDir + Math.PI / 2.6);
+      ctx.stroke();
+      ctx.strokeStyle = '#e8dcc8'; ctx.lineWidth = 1.5;
+      const b1x = CX + Math.cos(bowDir) * 14 + Math.cos(bowDir - Math.PI / 2.6) * 16;
+      const b1y = CY + Math.sin(bowDir) * 14 + Math.sin(bowDir - Math.PI / 2.6) * 16;
+      const b2x = CX + Math.cos(bowDir) * 14 + Math.cos(bowDir + Math.PI / 2.6) * 16;
+      const b2y = CY + Math.sin(bowDir) * 14 + Math.sin(bowDir + Math.PI / 2.6) * 16;
+      ctx.beginPath(); ctx.moveTo(b1x, b1y); ctx.lineTo(b2x, b2y); ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 233, 168, 0.9)';
+      ctx.font = 'bold 13px Trebuchet MS';
+      ctx.textAlign = 'center';
+      ctx.fillText('Tir à l\'arc !', CX, CY - 34);
+    } else {
+      // Épée : suit la souris, s'anime pendant le coup
+      const dir = knight.swingTime > 0 ? knight.swingDir : aim;
+      const swing = knight.swingTime > 0 ? (knight.swingTime / SWING_TIME) : 0;
+      const swordDir = dir + (swing * 2 - 1) * HALF_ARC * 1.2;
+      const blade = SWORD_RANGE * 0.75;
+
+      // Traînée d'arc pendant le coup
+      if (knight.swingTime > 0) {
+        ctx.strokeStyle = 'rgba(255, 235, 180, 0.7)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.arc(CX, CY, blade, swordDir - 0.9, swordDir + 0.25);
+        ctx.stroke();
+      }
+
+      // Lame
+      ctx.strokeStyle = knight.cooldown > 0 ? '#6b6b6b' : '#e8e8f0';
+      ctx.lineWidth = 4; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(CX + Math.cos(swordDir) * 16, CY + Math.sin(swordDir) * 16);
+      ctx.lineTo(CX + Math.cos(swordDir) * blade, CY + Math.sin(swordDir) * blade);
+      ctx.stroke();
+      // Garde
+      ctx.strokeStyle = '#d9b26a'; ctx.lineWidth = 3;
+      const gx = CX + Math.cos(swordDir) * 18, gy = CY + Math.sin(swordDir) * 18;
+      ctx.beginPath();
+      ctx.moveTo(gx - Math.sin(swordDir) * 7, gy + Math.cos(swordDir) * 7);
+      ctx.lineTo(gx + Math.sin(swordDir) * 7, gy - Math.cos(swordDir) * 7);
       ctx.stroke();
     }
-
-    // Lame
-    ctx.strokeStyle = knight.cooldown > 0 ? '#6b6b6b' : '#e8e8f0';
-    ctx.lineWidth = 4; ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(CX + Math.cos(swordDir) * 16, CY + Math.sin(swordDir) * 16);
-    ctx.lineTo(CX + Math.cos(swordDir) * blade, CY + Math.sin(swordDir) * blade);
-    ctx.stroke();
-    // Garde
-    ctx.strokeStyle = '#d9b26a'; ctx.lineWidth = 3;
-    const gx = CX + Math.cos(swordDir) * 18, gy = CY + Math.sin(swordDir) * 18;
-    ctx.beginPath();
-    ctx.moveTo(gx - Math.sin(swordDir) * 7, gy + Math.cos(swordDir) * 7);
-    ctx.lineTo(gx + Math.sin(swordDir) * 7, gy - Math.cos(swordDir) * 7);
-    ctx.stroke();
   }
 
   function drawAimArc() {
@@ -308,11 +410,14 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
     ctx.beginPath(); ctx.arc(b.x, b.y - 14, 8, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#a03a3a';
     ctx.beginPath(); ctx.arc(b.x, b.y - 17, 8, Math.PI, Math.PI * 2); ctx.fill();
-    // Arme (couteau) pointé vers le chevalier
+    // Arme (couteau) pointé dans la direction de déplacement
+    let facing = b.angle;
+    if (b.state === 'orbit') facing = b.orbitAng + (b.orbitDir > 0 ? Math.PI / 2 : -Math.PI / 2);
+    if (b.state === 'retreat') facing = b.angle + Math.PI;
     ctx.strokeStyle = '#c9c9c9'; ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(b.x + Math.cos(b.angle) * 6, b.y + Math.sin(b.angle) * 6);
-    ctx.lineTo(b.x + Math.cos(b.angle) * 16, b.y + Math.sin(b.angle) * 16);
+    ctx.moveTo(b.x + Math.cos(facing) * 6, b.y + Math.sin(facing) * 6);
+    ctx.lineTo(b.x + Math.cos(facing) * 16, b.y + Math.sin(facing) * 16);
     ctx.stroke();
   }
 
@@ -359,6 +464,19 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
     }
     ctx.globalAlpha = 1;
 
+    for (const a of arrows) {
+      const ang = Math.atan2(a.vy, a.vx);
+      ctx.strokeStyle = '#d8c9a0'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(a.x - Math.cos(ang) * 10, a.y - Math.sin(ang) * 10);
+      ctx.lineTo(a.x, a.y);
+      ctx.stroke();
+      ctx.fillStyle = '#e8e8f0';
+      ctx.beginPath();
+      ctx.arc(a.x, a.y, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     if (knight.cooldown > 0 && !gameOver) {
       ctx.fillStyle = 'rgba(0,0,0,0.5)';
       ctx.font = 'bold 16px Trebuchet MS';
@@ -385,6 +503,8 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
     document.getElementById('hearts').textContent = '❤'.repeat(Math.max(0, knight.hp)) + '·'.repeat(MAX_HP - knight.hp);
     document.getElementById('score').textContent = score;
     document.getElementById('wave').textContent = wave;
+    document.getElementById('charges').textContent =
+      '🏹'.repeat(knight.ultUses) + '·'.repeat(ULT_MAX_USES - knight.ultUses);
   }
 
   function loop(t) {
@@ -405,9 +525,14 @@ Arc de 45°, courte portée. Raté = 1 s d'attente. Touché = enchaînez les cou
     mouseInside = true;
   });
 
-  canvas.addEventListener('mousedown', e => { e.preventDefault(); attack(); });
+  canvas.addEventListener('mousedown', e => {
+    e.preventDefault();
+    if (e.button === 2) activateUlt(); else attack();
+  });
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
   window.addEventListener('keydown', e => {
     if (e.code === 'Space') { e.preventDefault(); attack(); }
+    if (e.code === 'KeyE') activateUlt();
     if (e.code === 'Enter' && gameOver) reset();
   });
 
