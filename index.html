@@ -72,14 +72,17 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
   const ORBIT_TIME_MAX = 3.5;
   const ULT_DURATION = 3.0;        // durée du tir à l'arc
   const ULT_MAX_USES = 3;
-  const ULT_FIRE_INTERVAL = 0.28;  // une flèche toutes les 0,28 s
+  const ULT_FIRE_INTERVAL = 0.12;  // une flèche toutes les 0,12 s (très rapide : survie garantie)
+  const NIGHT_SCORE = 250;         // à ce score, la nuit tombe et les zombies arrivent
+  const ZOMBIE_HP = 2;             // deux coups normaux pour vaincre un zombie
+  const ZOMBIE_SPEED_MULT = 1.5;   // les zombies courent 1,5 fois plus vite que les brigands
   const ARROW_SPEED = 1300;
   const KNIGHT_RADIUS = 36;
   const BRIGAND_RADIUS = 28;
   const SPAWN_MIN_DIST = 640;
   const SPAWN_MAX_DIST = 860;
 
-  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer;
+  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightMsgTime;
 
   function initWorld() {
     knight = { x: CX, y: CY, hp: MAX_HP, cooldown: 0, swingTime: 0, swingDir: 0, hitThisSwing: false,
@@ -101,6 +104,8 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
     menuTimer = 0;
     demoSpinTimer = 2.2;
     demoUltTimer = 5.0;
+    night = false;
+    nightMsgTime = 0;
   }
 
   function reset() {
@@ -241,6 +246,31 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
     const dist = SPAWN_MIN_DIST + Math.random() * (SPAWN_MAX_DIST - SPAWN_MIN_DIST);
     const x = knight.x + Math.cos(ang) * dist;
     const y = knight.y + Math.sin(ang) * dist;
+    // Après la chute de la nuit : uniquement des zombies qui déferlent sans réfléchir
+    if (night) {
+      brigands.push({
+        x, y, spawnX: x, spawnY: y,
+        angle: Math.atan2(knight.y - y, knight.x - x),
+        speed: (100 + Math.random() * 140 + wave * 10) * ZOMBIE_SPEED_MULT,
+        changeAt: 99,
+        newSpeed: 0,
+        hurtTime: 0,
+        bob: Math.random() * Math.PI * 2,
+        state: 'approach',
+        orbitAng: 0,
+        orbitDir: 1,
+        orbitTime: 0,
+        retreatSpeed: 0,
+        retreatDist: 0,
+        targeted: false,
+        isArcher: false,
+        arrowsLeft: 0,
+        fireTimer: 0,
+        isZombie: true,
+        hp: ZOMBIE_HP,
+      });
+      return;
+    }
     // Vitesse de base variable + changement de vitesse aléatoire prévu en cours de route
     const d = difficulty();
     // Archers : ~1/15 au début, jusqu'à 1/2 en difficulté maximale
@@ -253,7 +283,7 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
       arrowsLeft = r < p1 ? 1 : r < p1 + p2 ? 2 : 3;
     }
     brigands.push({
-      x, y,
+      x, y, spawnX: x, spawnY: y,
       angle: ang + Math.PI,             // trajectoire rectiligne vers le chevalier
       speed: 100 + Math.random() * 140 + wave * 10,
       changeAt: 1.5 + Math.random() * 4,
@@ -310,6 +340,27 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
       if (gameState === 'playing') score += 10;
     }
     brigands = brigands.filter(b => !targets.includes(b));
+    // Les ennemis hors du cercle sont repoussés jusqu'à la bordure de l'arène
+    for (const b of brigands) {
+      const dx = b.x - knight.x, dy = b.y - knight.y;
+      const ang = Math.atan2(dy, dx);
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      let t = Infinity;
+      if (ca > 1e-6) t = Math.min(t, (W - 40 - knight.x) / ca);
+      if (ca < -1e-6) t = Math.min(t, (40 - knight.x) / ca);
+      if (sa > 1e-6) t = Math.min(t, (H - 40 - knight.y) / sa);
+      if (sa < -1e-6) t = Math.min(t, (40 - knight.y) / sa);
+      if (!isFinite(t)) continue;
+      b.x = knight.x + ca * t;
+      b.y = knight.y + sa * t;
+      b.hurtTime = 0.3;
+      if (b.state !== 'approach') {
+        b.state = 'approach';
+      }
+      b.angle = Math.atan2(knight.y - b.y, knight.x - b.x);
+      spawnEffect(b.x, b.y, '#ffe9a8', 8, 220);
+    }
+    // Les flèches ennemies sont repoussées, donc détruites
     const parried = eArrows.filter(a =>
       Math.hypot(a.x - knight.x, a.y - knight.y) <= SPIN_RANGE);
     for (const a of parried) {
@@ -371,8 +422,17 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
       for (const b of targets) {
         spawnEffect(b.x, b.y, '#ffd76a', 20, 280);
         if (gameState === 'playing') score += 10;
+        // Un zombie encaisse deux coups normaux, puis recule jusqu'à son point d'apparition
+        if (b.isZombie) {
+          b.hp--;
+          b.hurtTime = 0.25;
+          if (b.hp > 0) {
+            b.state = 'retreat';
+            b.retreatSpeed = 700 + Math.random() * 150;
+          }
+        }
       }
-      brigands = brigands.filter(b => !targets.includes(b));
+      brigands = brigands.filter(b => !targets.includes(b) || (b.isZombie && b.hp > 0));
       canvas.style.boxShadow = '0 0 18px 2px rgba(255, 215, 106, 0.55)';
       setTimeout(() => canvas.style.boxShadow = '', 120);
     } else {
@@ -404,6 +464,27 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
     spawnTimer -= dt;
     if (spawnTimer <= 0) { spawnBrigand(); spawnTimer = spawnInterval(); }
 
+    // À 250 points, la nuit tombe : les brigands se transforment en zombies
+    if (!night && score >= NIGHT_SCORE) {
+      night = true;
+      nightMsgTime = 3.5;
+      shakeTime = 0.4;
+      spawnEffect(knight.x, knight.y, '#7da05a', 90, 620);
+      for (const b of brigands) {
+        b.isZombie = true;
+        b.isArcher = false;
+        b.arrowsLeft = 0;
+        b.hp = ZOMBIE_HP;
+        b.speed *= ZOMBIE_SPEED_MULT;
+        b.newSpeed *= ZOMBIE_SPEED_MULT;
+        b.spawnX = b.x;
+        b.spawnY = b.y;
+        b.state = 'approach';
+        b.angle = Math.atan2(knight.y - b.y, knight.x - b.x);
+      }
+    }
+    if (nightMsgTime > 0) nightMsgTime -= dt;
+
     // Déplacement rectiligne, vitesse variable, accélération progressive
     const speedFactor = 1 + timeAlive * SPEED_RAMP;
     for (const b of brigands) {
@@ -414,6 +495,11 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
 
       const d = Math.hypot(b.x - knight.x, b.y - knight.y);
 
+      // Les zombies déferlent sans réfléchir : toujours tout droit sur le héros
+      if (b.isZombie && b.state === 'approach') {
+        b.angle = Math.atan2(knight.y - b.y, knight.x - b.x);
+      }
+
       if (b.state === 'in') {
         // Les archers filent directement à leur distance de tir, sans orbiter
         if (b.isArcher && b.arrowsLeft > 0 && d <= ARCHER_RANGE) {
@@ -423,7 +509,7 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
         // Avance en ligne droite jusqu'à l'anneau d'orbite
         b.x += Math.cos(b.angle) * b.speed * speedFactor * dt;
         b.y += Math.sin(b.angle) * b.speed * speedFactor * dt;
-        if (!b.isArcher && d <= ORBIT_RADIUS) {
+        if (!b.isArcher && !b.isZombie && d <= ORBIT_RADIUS) {
           b.state = 'orbit';
           b.orbitAng = Math.atan2(b.y - CY, b.x - CX);
         }
@@ -463,6 +549,18 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
       }
 
       if (b.state === 'retreat') {
+        // Zombie : repli jusqu'à sa position d'apparition
+        if (b.isZombie) {
+          const rx = b.spawnX - b.x, ry = b.spawnY - b.y;
+          const rd = Math.hypot(rx, ry);
+          if (rd < 20) {
+            b.state = 'approach';
+          } else {
+            b.x += rx / rd * b.retreatSpeed * dt;
+            b.y += ry / rd * b.retreatSpeed * dt;
+          }
+          continue;
+        }
         // Repli rapide en arrière sur sa trajectoire, puis nouvelle attaque
         b.x -= Math.cos(b.angle) * b.retreatSpeed * dt;
         b.y -= Math.sin(b.angle) * b.retreatSpeed * dt;
@@ -485,8 +583,12 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
         spawnEffect(knight.x, knight.y, '#d84b4b', 28, 320);
         b.hurtTime = 0.25;
         b.state = 'retreat';
-        b.retreatSpeed = 520 + Math.random() * 160;
-        b.retreatDist = 440 + Math.random() * 200;
+        if (b.isZombie) {
+          b.retreatSpeed = 700 + Math.random() * 150;
+        } else {
+          b.retreatSpeed = 520 + Math.random() * 160;
+          b.retreatDist = 440 + Math.random() * 200;
+        }
         if (knight.hp <= 0) { gameOver = true; gameState = 'over'; }
       }
     }
@@ -692,13 +794,26 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath(); ctx.ellipse(b.x, b.y + 32, 28, 10, 0, 0, Math.PI * 2); ctx.fill();
 
-    ctx.fillStyle = b.hurtTime > 0 ? '#ff9a7a' : '#7d5a3c';
+    // Zombies : peau verdâtre et habits en lambeaux
+    const isZ = b.isZombie;
+    ctx.fillStyle = b.hurtTime > 0 ? '#ff9a7a' : (isZ ? '#6f8f4a' : '#7d5a3c');
     ctx.beginPath(); ctx.roundRect(b.x - 20, b.y - 16, 40, 44, 10); ctx.fill();
-    // Tête bandana
-    ctx.fillStyle = '#5a4632';
+    if (isZ) {
+      ctx.fillStyle = '#5a7238';
+      ctx.fillRect(b.x - 20, b.y + 2, 40, 6);
+      ctx.fillRect(b.x - 8, b.y + 14, 16, 5);
+    }
+    // Tête bandana (peau verte pour les zombies)
+    ctx.fillStyle = isZ ? '#8fae62' : '#5a4632';
     ctx.beginPath(); ctx.arc(b.x, b.y - 28, 16, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#a03a3a';
-    ctx.beginPath(); ctx.arc(b.x, b.y - 34, 16, Math.PI, Math.PI * 2); ctx.fill();
+    if (isZ) {
+      ctx.fillStyle = '#14100e';
+      ctx.beginPath(); ctx.arc(b.x - 6, b.y - 30, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(b.x + 6, b.y - 30, 3, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillStyle = '#a03a3a';
+      ctx.beginPath(); ctx.arc(b.x, b.y - 34, 16, Math.PI, Math.PI * 2); ctx.fill();
+    }
     // Arme : arc pour les archers, couteau pour les autres
     let facing = b.angle;
     if (b.state === 'orbit') facing = b.orbitAng + (b.orbitDir > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -750,6 +865,15 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
     drawTree(170, 210);
     drawCart(W - 320, H - 320);
 
+    // Nuit : assombrissement de la clairière
+    if (night) {
+      const dark = ctx.createRadialGradient(CX, CY, 160, CX, CY, 1100);
+      dark.addColorStop(0, 'rgba(10, 12, 34, 0.38)');
+      dark.addColorStop(1, 'rgba(6, 8, 24, 0.62)');
+      ctx.fillStyle = dark;
+      ctx.fillRect(-10, -10, W + 20, H + 20);
+    }
+
     drawAimArc();
     for (const b of brigands) drawBrigand(b);
     drawKnight();
@@ -792,6 +916,15 @@ Après une attaque rotative : 2 secondes de recharge pour toute nouvelle attaque
       ctx.font = 'bold 32px Trebuchet MS';
       ctx.textAlign = 'center';
       ctx.fillText('Recharge...', CX, CY - 80);
+    }
+
+    if (nightMsgTime > 0 && gameState === 'playing' && !gameOver) {
+      ctx.globalAlpha = Math.min(1, nightMsgTime / 0.8);
+      ctx.fillStyle = '#8fae62';
+      ctx.font = 'bold 54px Trebuchet MS';
+      ctx.textAlign = 'center';
+      ctx.fillText('La nuit tombe... Les zombies arrivent !', CX, CY - 200);
+      ctx.globalAlpha = 1;
     }
 
     if (gameOver) {
