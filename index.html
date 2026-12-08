@@ -45,7 +45,7 @@
 <div id="help">Visez avec la souris et cliquez (ou Espace) pour frapper — A ou le bouton 🌀 : attaque rotative (360°, double portée, ennemis et flèches).<br>
 E, clic droit ou le bouton 🏹 : tir à l'arc (3 usages, détruit aussi les flèches). Raté = 1 s d'attente. Touché = enchaînez !<br>
 Après une attaque rotative : 1,25 s de recharge pour toute nouvelle attaque.<br>
-Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,5 s) — leur bouclier bloque les flèches de l'arc.</div>
+Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la rotative en vaut 2 et étourdit 1,5 s), taille du héros, téléportation, bouclier anti-arc. Deux cœurs perdus en moins d'une seconde : immunité de 1 s.</div>
 
 <script>
 (() => {
@@ -81,18 +81,22 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
   const ZOMBIE_EMERGE_TIME = 1.0;  // durée de l'animation de sortie de terre des zombies
   const ZOMBIE_HP = 2;             // deux coups normaux pour vaincre un zombie
   const ZOMBIE_SPEED_MULT = 1.5;   // les zombies courent 1,5 fois plus vite que les brigands
+  const EVIL_KNIGHT_HP = 5;        // cinq coups normaux pour vaincre un chevalier maléfique
+  const EVIL_KNIGHT_CHANCE = 0.1;  // un ennemi sur dix après la première nuit
+  const KNIGHT_IMMUNE_TIME = 1.0;  // immunité du héros après deux cœurs perdus en moins d'une seconde
   const ARROW_SPEED = 1300;
   const KNIGHT_RADIUS = 36;
   const BRIGAND_RADIUS = 28;
   const SPAWN_MIN_DIST = 640;
   const SPAWN_MAX_DIST = 860;
 
-  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore;
+  let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore, nightsSurvived;
 
   function initWorld() {
     knight = { x: CX, y: CY, hp: MAX_HP, cooldown: 0, swingTime: 0, swingDir: 0, hitThisSwing: false,
                spinTime: 0, attackLock: 0,
-               ultUses: ULT_MAX_USES, ultTime: 0, ultFire: 0 };
+               ultUses: ULT_MAX_USES, ultTime: 0, ultFire: 0,
+               hitTimes: [], immuneTime: 0 };
     brigands = [];
     effects = [];
     arrows = [];
@@ -117,6 +121,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
     nightThreshold = NIGHT_SCORE;
     dawnThreshold = DAWN_SCORE;
     demoScore = 0;
+    nightsSurvived = 0;
   }
 
   function reset() {
@@ -157,11 +162,12 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       return;
     }
     const archer = Math.random() < 0.35;
-    const evil = !archer && Math.random() < 0.25;
+    // Les chevaliers maléfiques n'apparaissent qu'après la première nuit, un ennemi sur dix
+    const evil = !archer && nightsSurvived >= 1 && Math.random() < EVIL_KNIGHT_CHANCE;
     brigands.push({
       x, y, spawnX: x, spawnY: y,
       angle: ang + Math.PI,
-      speed: archer ? 480 + Math.random() * 120 : 520 + Math.random() * 160,   // vitesse maximale
+      speed: archer ? 480 + Math.random() * 120 : (520 + Math.random() * 160) * ZOMBIE_SPEED_MULT,   // vitesse maximale
       changeAt: 99,
       newSpeed: 0,
       hurtTime: 0,
@@ -177,7 +183,8 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       arrowsLeft: archer ? 2 + Math.floor(Math.random() * 2) : 0,
       fireTimer: 0.4,
       isEvilKnight: evil,
-      hp: evil ? 3 : 1,
+      hp: evil ? EVIL_KNIGHT_HP : 1,
+      teleTimer: 4 + Math.random() * 4,
       speedMult: 1,
       speedTimer: 0,
       dashTimer: 1.5 + Math.random() * 2.5,
@@ -339,12 +346,14 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       const r = Math.random();
       arrowsLeft = r < p1 ? 1 : r < p1 + p2 ? 2 : 3;
     }
-    // Chevaliers maléfiques : ils accompagnent les brigands le jour
-    const isEvilKnight = !isArcher && Math.random() < 0.25;
+    // Chevaliers maléfiques : seulement après la première nuit, un ennemi sur dix
+    const isEvilKnight = !isArcher && nightsSurvived >= 1 && Math.random() < EVIL_KNIGHT_CHANCE;
+    // Un chevalier maléfique court au moins à la vitesse d'un zombie
+    const baseSpeed = (100 + Math.random() * 140 + wave * 10) * (isEvilKnight ? ZOMBIE_SPEED_MULT : 1);
     brigands.push({
       x, y, spawnX: x, spawnY: y,
       angle: ang + Math.PI,             // trajectoire rectiligne vers le chevalier
-      speed: 100 + Math.random() * 140 + wave * 10,
+      speed: baseSpeed,
       changeAt: 1.5 + Math.random() * 4,
       newSpeed: 0,
       hurtTime: 0,
@@ -360,7 +369,8 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       arrowsLeft,
       fireTimer: 0.5,
       isEvilKnight,
-      hp: isEvilKnight ? 3 : 1,
+      hp: isEvilKnight ? EVIL_KNIGHT_HP : 1,
+      teleTimer: 4 + Math.random() * 4,
       speedMult: 1,
       speedTimer: 0,
       dashTimer: 1.5 + Math.random() * 2.5,
@@ -371,7 +381,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       shieldTime: 0,
     });
     const b = brigands[brigands.length - 1];
-    b.newSpeed = 90 + Math.random() * 190 + wave * 10;
+    b.newSpeed = (90 + Math.random() * 190 + wave * 10) * (isEvilKnight ? ZOMBIE_SPEED_MULT : 1);
   }
 
   function activateUlt() {
@@ -410,7 +420,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
   function performSpin() {
     // Élimine tout dans un rayon double de l'attaque normale, sur 360° : brigands et flèches
     const targets = brigands.filter(b =>
-      Math.hypot(b.x - knight.x, b.y - knight.y) <= SPIN_RANGE + BRIGAND_RADIUS);
+      Math.hypot(b.x - knight.x, b.y - knight.y) <= SPIN_RANGE + brigandRadius(b));
     for (const b of targets) {
       spawnEffect(b.x, b.y, '#ffd76a', 20, 280);
       if (b.isEvilKnight) {
@@ -480,7 +490,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
     const targets = brigands.filter(b => {
       const dx = b.x - knight.x, dy = b.y - knight.y;
       const d = Math.hypot(dx, dy);
-      if (d > SWORD_RANGE + BRIGAND_RADIUS) return false;
+      if (d > SWORD_RANGE + brigandRadius(b)) return false;
       let diff = Math.atan2(dy, dx) - aim;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -519,7 +529,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
             b.retreatSpeed = 700 + Math.random() * 150;
           }
         } else if (b.isEvilKnight) {
-          // Un chevalier maléfique encaisse trois coups normaux et est repoussé à chaque coup
+          // Un chevalier maléfique encaisse cinq coups normaux et est repoussé à chaque coup
           b.hp--;
           b.hurtTime = 0.25;
           if (b.hp > 0) {
@@ -536,6 +546,23 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       // Raté : 1 seconde d'attente
       knight.cooldown = MISS_COOLDOWN;
     }
+  }
+
+  function brigandRadius(b) { return b.isEvilKnight ? KNIGHT_RADIUS : BRIGAND_RADIUS; }
+
+  // Deux cœurs perdus en moins d'une seconde : le héros est immunisé 1 seconde
+  function hurtKnight() {
+    if (knight.immuneTime > 0) return false;
+    knight.hitTimes = knight.hitTimes.filter(t => timeAlive - t < 1.0);
+    knight.hitTimes.push(timeAlive);
+    knight.hp--;
+    if (knight.hitTimes.length >= 2) {
+      knight.immuneTime = KNIGHT_IMMUNE_TIME;
+      knight.hitTimes = [];
+      spawnEffect(knight.x, knight.y, '#cfe6ff', 24, 300);
+    }
+    if (knight.hp <= 0) { gameOver = true; gameState = 'over'; }
+    return true;
   }
 
   function updateNightCycle(dt, curScore, isDemo) {
@@ -579,6 +606,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
         // Les brigands reviennent, accompagnés de chevaliers maléfiques
         nightPhase = 0;
         night = false;
+        nightsSurvived++;
         nightThreshold = dawnThreshold + 400;
         dawnThreshold = nightThreshold + 400;
       }
@@ -588,6 +616,7 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
   function update(dt) {
     timeAlive += dt;
     if (knight.cooldown > 0) knight.cooldown = Math.max(0, knight.cooldown - dt);
+    if (knight.immuneTime > 0) knight.immuneTime = Math.max(0, knight.immuneTime - dt);
 
     // Tir à l'arc : une flèche sur le brigand le plus proche à intervalle régulier
     if (knight.ultTime > 0) {
@@ -636,6 +665,24 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       }
       if (b.shieldTime > 0) b.shieldTime -= dt;
 
+      // Le chevalier maléfique peut se téléporter à une position aléatoire
+      if (b.isEvilKnight) {
+        b.teleTimer -= dt;
+        if (b.teleTimer <= 0) {
+          b.teleTimer = 5 + Math.random() * 5;
+          const ta = Math.random() * Math.PI * 2;
+          const td = SPAWN_MIN_DIST + Math.random() * (SPAWN_MAX_DIST - SPAWN_MIN_DIST);
+          spawnEffect(b.x, b.y, '#b06aff', 20, 320);
+          b.x = knight.x + Math.cos(ta) * td;
+          b.y = knight.y + Math.sin(ta) * td;
+          b.state = 'orbit';
+          b.orbitAng = ta;
+          b.orbitR = td;
+          spawnEffect(b.x, b.y, '#b06aff', 20, 320);
+          continue;
+        }
+      }
+
       // Les zombies déferlent sans réfléchir : toujours tout droit sur le héros
       if (b.isZombie && b.state === 'approach') {
         b.angle = Math.atan2(knight.y - b.y, knight.x - b.x);
@@ -681,7 +728,8 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
         if (b.isEvilKnight) {
           b.speedTimer -= dt;
           if (b.speedTimer <= 0) {
-            b.speedMult = 0.3 + Math.random() * 1.9;
+            // Vitesse très variable, mais toujours au moins celle d'un zombie
+            b.speedMult = 1 + Math.random() * 1.5;
             b.speedTimer = 0.5 + Math.random() * 0.9;
           }
           b.orbitAng += (b.speed * b.speedMult * speedFactor) / ORBIT_RADIUS * b.orbitDir * dt;
@@ -746,10 +794,12 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       b.x += Math.cos(b.angle) * b.speed * speedFactor * dt;
       b.y += Math.sin(b.angle) * b.speed * speedFactor * dt;
 
-      if (d < KNIGHT_RADIUS + BRIGAND_RADIUS) {
-        knight.hp--;
-        shakeTime = 0.3;
-        spawnEffect(knight.x, knight.y, '#d84b4b', 28, 320);
+      if (d < KNIGHT_RADIUS + brigandRadius(b)) {
+        // Immunisé : le héros n'encaisse pas, mais l'attaquant est tout de même repoussé
+        if (hurtKnight()) {
+          shakeTime = 0.3;
+          spawnEffect(knight.x, knight.y, '#d84b4b', 28, 320);
+        }
         b.hurtTime = 0.25;
         b.state = 'retreat';
         if (b.isZombie) {
@@ -758,7 +808,6 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
           b.retreatSpeed = 520 + Math.random() * 160;
           b.retreatDist = 440 + Math.random() * 200;
         }
-        if (knight.hp <= 0) { gameOver = true; gameState = 'over'; }
       }
     }
     brigands = brigands.filter(b => !b.dead);
@@ -772,10 +821,12 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
       a.life -= dt;
       if (Math.hypot(a.x - knight.x, a.y - knight.y) < KNIGHT_RADIUS + 6) {
         a.life = 0;
-        knight.hp--;
-        shakeTime = 0.3;
-        spawnEffect(knight.x, knight.y, '#d84b4b', 24, 320);
-        if (knight.hp <= 0) { gameOver = true; gameState = 'over'; }
+        if (hurtKnight()) {
+          shakeTime = 0.3;
+          spawnEffect(knight.x, knight.y, '#d84b4b', 24, 320);
+        } else {
+          spawnEffect(a.x, a.y, '#9fb2c8', 12, 220);
+        }
       }
     }
     eArrows = eArrows.filter(a => a.life > 0);
@@ -826,6 +877,15 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
     // Ombre
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
     ctx.beginPath(); ctx.ellipse(CX, CY + 40, 44, 16, 0, 0, Math.PI * 2); ctx.fill();
+
+    // Immunité temporaire : un halo bleuté protège le chevalier
+    if (knight.immuneTime > 0) {
+      ctx.strokeStyle = 'rgba(190, 220, 255, 0.8)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(CX, CY, KNIGHT_RADIUS + 14, 0, Math.PI * 2);
+      ctx.stroke();
+    }
 
     // Corps (armure)
     ctx.fillStyle = '#8d99ae';
@@ -975,6 +1035,13 @@ Chevaliers maléfiques : 3 coups d'épée (la rotative en vaut 2 et étourdit 1,
     if (emerging) {
       ctx.globalAlpha = Math.min(1, ep * 1.3);
       ctx.translate(0, (1 - ep) * 46);
+    }
+    // Le chevalier maléfique a la taille du héros
+    if (b.isEvilKnight) {
+      const esc = KNIGHT_RADIUS / BRIGAND_RADIUS;
+      ctx.translate(b.x, b.y);
+      ctx.scale(esc, esc);
+      ctx.translate(-b.x, -b.y);
     }
 
     ctx.fillStyle = 'rgba(0,0,0,0.3)';
