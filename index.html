@@ -667,6 +667,14 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
 
   // ----- Le seigneur noir : boss déclenché après cinq chevaliers maléfiques vaincus -----
 
+  // Le héros récupère un cœur à chaque grand événement (nuit, aube, seigneur noir)
+  function healKnight() {
+    if (knight.hp < MAX_HP) {
+      knight.hp++;
+      spawnEffect(knight.x, knight.y, '#7fd4a0', 20, 300);
+    }
+  }
+
   function registerEvilKill() {
     evilKills++;
     if (gameState === 'playing' && !boss && !bossDefeated && evilKills >= 5) spawnBoss();
@@ -722,6 +730,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     bossMsg = 'Le seigneur noir arrive !';
     bossMsgTime = 3.5;
     shakeTime = 0.5;
+    healKnight();
     spawnEffect(x, y, '#8a0f0f', 60, 520);
   }
 
@@ -814,6 +823,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     shakeTime = 0.6;
     if (gameState === 'playing') score += 150;
     bossDefeated = true;
+    if (nightPhase === 0) { nightThreshold = score + 400; dawnThreshold = nightThreshold + 400; }
     boss = null;
   }
 
@@ -906,7 +916,8 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
 
   function updateNightCycle(dt, curScore, isDemo) {
     if (boss) return;
-    if (nightPhase === 0 && curScore >= nightThreshold) {
+    // Deuxième journée : aucun nouvel événement tant que le seigneur noir n'est pas arrivé
+    if (nightPhase === 0 && curScore >= nightThreshold && (nightsSurvived === 0 || bossDefeated || isDemo)) {
       nightPhase = 1;
       nightMsgTime = 3;
     }
@@ -921,6 +932,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
         night = true;
         nightMsgTime = 3.5;
         shakeTime = 0.4;
+        if (!isDemo) healKnight();
         spawnEffect(knight.x, knight.y, '#8a6a42', 90, 620);
         for (let i = 0; i < (isDemo ? 3 : 5); i++) { if (isDemo) spawnDemoBrigand(); else spawnBrigand(); }
         spawnTimer = 2;
@@ -931,6 +943,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       nightPhase = 4;
       dawnTimer = DAWN_DURATION;
       nightMsgTime = 3;
+      if (!isDemo) healKnight();
       for (const b of brigands) {
         if (b.isZombie) {
           b.dead = true;
@@ -1228,40 +1241,77 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     ctx.translate(boss.x, boss.y);
     ctx.scale(s, s);
 
+    // Aura rouge menaçante
+    const aura = ctx.createRadialGradient(0, 0, 10, 0, 0, 95);
+    aura.addColorStop(0, 'rgba(170, 25, 15, 0.32)');
+    aura.addColorStop(1, 'rgba(170, 25, 15, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath(); ctx.arc(0, 0, 95, 0, Math.PI * 2); ctx.fill();
+
     ctx.fillStyle = 'rgba(0,0,0,0.35)';
     ctx.beginPath(); ctx.ellipse(0, 40, 46, 16, 0, 0, Math.PI * 2); ctx.fill();
 
-    // Cape déchirée
-    ctx.fillStyle = '#1a1016';
+    // Cape déchirée, pourpre sombre ourlée de rouge
+    ctx.fillStyle = '#2b0d14';
     ctx.beginPath();
-    ctx.moveTo(-26, -18);
-    for (let i = 0; i <= 6; i++) {
-      const px = -26 + i * 52 / 6;
-      const py = 62 + Math.sin(boss.cape + i * 1.7) * 6 + (i % 2 === 0 ? 0 : -10);
+    ctx.moveTo(-30, -18);
+    for (let i = 0; i <= 8; i++) {
+      const px = -30 + i * 60 / 8;
+      const py = 64 + Math.sin(boss.cape + i * 1.4) * 7 + (i % 2 === 0 ? 0 : -14);
       ctx.lineTo(px, py);
     }
-    ctx.lineTo(26, -18);
+    ctx.lineTo(30, -18);
     ctx.closePath();
     ctx.fill();
+    ctx.strokeStyle = '#571627'; ctx.lineWidth = 2; ctx.stroke();
 
-    // Armure entièrement noire
-    ctx.fillStyle = boss.hurtTime > 0 ? '#6a2030' : '#16161c';
-    ctx.beginPath(); ctx.roundRect(-26, -16, 52, 60, 12); ctx.fill();
-    ctx.strokeStyle = '#2e2e3a'; ctx.lineWidth = 3;
-    ctx.strokeRect(-26, -16, 52, 60);
-    // Casque à cornes
-    ctx.fillStyle = '#0d0d12';
-    ctx.beginPath(); ctx.arc(0, -28, 22, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#3a3a48';
-    ctx.beginPath(); ctx.moveTo(-22, -40); ctx.lineTo(-34, -56); ctx.lineTo(-16, -46); ctx.closePath(); ctx.fill();
-    ctx.beginPath(); ctx.moveTo(22, -40); ctx.lineTo(34, -56); ctx.lineTo(16, -46); ctx.closePath(); ctx.fill();
-    // Yeux rouges et épée sombre
+    // Épaulières à pointes d'acier sombre
+    const armorFill = boss.hurtTime > 0 ? '#7a2a3a' : '#14141c';
+    ctx.fillStyle = armorFill;
+    ctx.beginPath(); ctx.ellipse(-34, -8, 16, 12, -0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(34, -8, 16, 12, 0.4, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#4d5468'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.ellipse(-34, -8, 16, 12, -0.4, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(34, -8, 16, 12, 0.4, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#5a6178';
+    ctx.beginPath(); ctx.moveTo(-42, -14); ctx.lineTo(-50, -30); ctx.lineTo(-32, -18); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(42, -14); ctx.lineTo(50, -30); ctx.lineTo(32, -18); ctx.closePath(); ctx.fill();
+
+    // Cuirasse noire biseautée, liseré d'acier sombre
+    ctx.fillStyle = boss.hurtTime > 0 ? '#6a2030' : '#101016';
+    ctx.beginPath(); ctx.moveTo(-26, -14); ctx.lineTo(26, -14); ctx.lineTo(20, 44); ctx.lineTo(-20, 44); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#454c60'; ctx.lineWidth = 3; ctx.stroke();
+    // Coutures rouges luisantes et gemme pulsante
+    ctx.strokeStyle = 'rgba(255, 42, 26, 0.75)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(0, 30); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-14, 6); ctx.lineTo(14, 6); ctx.stroke();
+    const pulse = 1 + Math.sin(boss.bob) * 0.25;
+    ctx.fillStyle = 'rgba(255, 80, 60, 0.45)';
+    ctx.beginPath(); ctx.arc(0, -2, 9 * pulse, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#ff2a1a';
-    ctx.fillRect(-14, -32, 10, 5);
-    ctx.fillRect(4, -32, 10, 5);
-    ctx.strokeStyle = '#8a2030'; ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.arc(0, -2, 5 * pulse, 0, Math.PI * 2); ctx.fill();
+
+    // Grand heaume plate à visière en T luisante
+    ctx.fillStyle = '#0a0a10';
+    ctx.beginPath(); ctx.moveTo(-20, -18); ctx.lineTo(20, -18); ctx.lineTo(14, -46); ctx.lineTo(-14, -46); ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = '#454c60'; ctx.lineWidth = 2.5; ctx.stroke();
+    // Cornes recourbées en acier clair
+    ctx.fillStyle = '#6a7086';
+    ctx.beginPath(); ctx.moveTo(-13, -42); ctx.quadraticCurveTo(-30, -56, -24, -72); ctx.lineTo(-9, -50); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(13, -42); ctx.quadraticCurveTo(30, -56, 24, -72); ctx.lineTo(9, -50); ctx.closePath(); ctx.fill();
+    // Visière rouge
+    ctx.fillStyle = '#ff2a1a';
+    ctx.fillRect(-12, -36, 24, 4);
+    ctx.fillRect(-2, -36, 4, 12);
+
+    // Lame géante sombre au fil rouge incandescent
+    ctx.strokeStyle = '#3c3f4e'; ctx.lineWidth = 10; ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(18, 10); ctx.lineTo(52, -34);
+    ctx.moveTo(20, 14); ctx.lineTo(56, -36);
+    ctx.stroke();
+    ctx.strokeStyle = '#ff4a30'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(24, 10); ctx.lineTo(56, -36);
     ctx.stroke();
     ctx.restore();
   }
@@ -1738,6 +1788,10 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     if (e.code === 'Space') { e.preventDefault(); attack(); }
     if (e.code === 'KeyE') activateUlt();
     if (e.key === 'a' || e.key === 'A') spinAttack();
+    if ((e.key === 'p' || e.key === 'P') && robotActive) {
+      robotActive = false;
+      spawnEffect(knight.x, knight.y, '#9aa7bd', 24, 320);
+    }
   });
 
   initWorld();
