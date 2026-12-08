@@ -101,6 +101,8 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
   const RAY_SPEED = 640;
 
   let knight, brigands, effects, arrows, eArrows, aim, mouseInside, gameOver, gameState, score, wave, timeAlive, spawnTimer, waveTimer, lastTime, shakeTime, menuTimer, demoSpinTimer, demoUltTimer, night, nightPhase, duskTimer, dawnTimer, nightMsgTime, nightThreshold, dawnThreshold, demoScore, nightsSurvived, boss, spheres, evilKills, bossDefeated, bossMsgTime, bossMsg;
+  // Niveau choisi au menu : 0 = mode Hardcore (enchaînement), 1 à 4 = niveau indépendant
+  let selectedLevel = 0, victoryMsg = '';
   // Paramètre secret : robotActive persiste d'une partie à l'autre une fois débloqué
   let secretStage = 0, robotActive = false;
 
@@ -141,11 +143,60 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     bossDefeated = false;
     bossMsgTime = 0;
     bossMsg = '';
+    victoryMsg = '';
   }
 
   function reset() {
     initWorld();
+    applyLevelStart();
     gameState = 'playing';
+  }
+
+  // Chaque niveau indépendant démarre directement dans son contexte
+  function applyLevelStart() {
+    if (selectedLevel === 2) {
+      score = NIGHT_SCORE;
+      night = true;
+      nightPhase = 3;
+      nightMsgTime = 3.5;
+      for (let i = 0; i < 5; i++) spawnBrigand();
+      spawnTimer = 2;
+    } else if (selectedLevel === 3 || selectedLevel === 4) {
+      score = DAWN_SCORE;
+      nightsSurvived = 1;
+      nightPhase = 0;
+      nightThreshold = DAWN_SCORE + 400;
+      dawnThreshold = nightThreshold + 400;
+      if (selectedLevel === 4) { evilKills = 5; spawnBoss(); }
+    }
+  }
+
+  function startLevel(n) {
+    selectedLevel = n;
+    reset();
+  }
+
+  function backToMenu() {
+    selectedLevel = 0;
+    initWorld();
+    gameState = 'menu';
+    lastTime = 0;
+  }
+
+  // Un niveau indépendant se termine dès que sa condition est atteinte : retour au menu
+  function endLevel(msg) {
+    victoryMsg = msg;
+    shakeTime = 0.4;
+    spawnEffect(knight.x, knight.y, '#ffd76a', 60, 520);
+    gameState = 'victory';
+  }
+
+  function checkLevelEnd() {
+    if (selectedLevel === 1 && score >= NIGHT_SCORE) endLevel('Niveau 1 terminé !');
+    else if (selectedLevel === 2 && score >= DAWN_SCORE) endLevel('Niveau 2 terminé !');
+    else if (selectedLevel === 3 && boss) endLevel('Niveau 3 terminé !');
+    else if (selectedLevel === 4 && bossDefeated) endLevel('Niveau 4 terminé !');
+    else if (selectedLevel === 0 && bossDefeated) endLevel('MODE HARDCORE terminé !');
   }
 
   function spawnDemoBrigand() {
@@ -1193,6 +1244,9 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     eArrows = eArrows.filter(a => a.life > 0);
 
     updateKnightArrows(dt);
+
+    // Un niveau indépendant choisi au menu peut se terminer ici
+    checkLevelEnd();
   }
 
   function updateKnightArrows(dt) {
@@ -1825,10 +1879,29 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       ctx.fillStyle = '#ffd76a';
       ctx.font = 'bold 40px Trebuchet MS';
       ctx.fillText('Appuyez sur Entrée ou cliquez pour jouer', CX, CY + 30);
+      ctx.fillStyle = '#e8dcc8';
+      ctx.font = '30px Trebuchet MS';
+      ctx.fillText('Choisissez un niveau : 1 Brigands — 2 Zombies — 3 Chevaliers maléfiques — 4 Seigneur noir', CX, CY + 92);
       ctx.fillStyle = '#a89880';
       ctx.font = '27px Trebuchet MS';
-      ctx.fillText('Souris : viser  —  Clic / Espace : frapper  —  A : attaque rotative  —  E : tir à l\'arc', CX, CY + 104);
+      ctx.fillText('Souris : viser  —  Clic / Espace : frapper  —  A : attaque rotative  —  E : tir à l\'arc', CX, CY + 148);
+      ctx.fillText('(ou cliquez directement sur un médaillon en haut à droite)', CX, CY + 192);
       drawLevelBadges(currentLevelIndex(), false);
+    }
+
+    if (gameState === 'victory') {
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(0, 0, W, H);
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffd76a';
+      ctx.font = 'bold 72px Trebuchet MS';
+      ctx.fillText(victoryMsg, CX, CY - 40);
+      ctx.fillStyle = '#e8dcc8';
+      ctx.font = '36px Trebuchet MS';
+      ctx.fillText(`Score : ${score}`, CX, CY + 40);
+      ctx.fillStyle = '#d9b26a';
+      ctx.fillText('Appuyez sur Entrée pour revenir au menu', CX, CY + 120);
+      drawLevelBadges(currentLevelIndex(), bossDefeated);
     }
     ctx.restore();
   }
@@ -1866,14 +1939,30 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
 
   canvas.addEventListener('mousedown', e => {
     e.preventDefault();
-    if (gameState === 'menu' || gameState === 'over') { reset(); return; }
+    const r = canvas.getBoundingClientRect();
+    const scale = canvas.width / r.width;
+    const mx = (e.clientX - r.left) * scale, my = (e.clientY - r.top) * scale;
+    if (gameState === 'victory') { backToMenu(); return; }
+    if (gameState === 'menu') {
+      // Clic sur un médaillon : démarrer ce niveau ; ailleurs : mode Hardcore
+      for (let i = 0; i < 4; i++) {
+        const bx = W - 46 - (3 - i) * 58;
+        if (Math.hypot(mx - bx, my - 54) <= 30) { startLevel(i + 1); return; }
+      }
+      selectedLevel = 0; reset(); return;
+    }
+    if (gameState === 'over') { reset(); return; }
     if (e.button === 2) activateUlt(); else attack();
   });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   document.getElementById('ultBtn').addEventListener('click', () => activateUlt());
   document.getElementById('spinBtn').addEventListener('click', () => spinAttack());
   window.addEventListener('keydown', e => {
-    if (e.code === 'Enter' && (gameState === 'menu' || gameState === 'over')) { reset(); return; }
+    if (e.code === 'Enter' && gameState === 'victory') { backToMenu(); return; }
+    if (e.key === 'Escape' && (gameState === 'over' || gameState === 'victory')) { backToMenu(); return; }
+    if (e.code === 'Enter' && (gameState === 'menu' || gameState === 'over')) { selectedLevel = 0; reset(); return; }
+    if (gameState === 'menu' && e.code >= 'Digit1' && e.code <= 'Digit4') { startLevel(Number(e.code.slice(5))); return; }
+    if (gameState === 'menu' && e.code >= 'Numpad1' && e.code <= 'Numpad4') { startLevel(Number(e.code.slice(6))); return; }
     if (gameState !== 'playing') return;
     if (e.code === 'Space') { e.preventDefault(); attack(); }
     if (e.code === 'KeyE') activateUlt();
