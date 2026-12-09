@@ -775,6 +775,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
       x, y, radius: BOSS_RADIUS,
       speed: (100 + Math.random() * 140 + wave * 10) * ZOMBIE_SPEED_MULT * BOSS_SPEED_MULT,
       phase: 'intro', phaseTimer: BOSS_INTRO_TIME,
+      windup: 0, slashTime: 0, resumePhase: 'duel',
       duelTimer: 0, duelRound: 0, counters: 0, recentHits: 0, lastHitTime: -9,
       teleportTimer: 1, hurtTime: 0, bob: 0, cape: Math.random() * Math.PI * 2, dead: false,
     };
@@ -804,6 +805,7 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
   }
 
   function afterDuelRound(countered) {
+    const resumePhase = boss.phase === 'final' ? 'charge' : boss.phase;
     if (countered) {
       spawnEffect(boss.x, boss.y, '#ffd76a', 24, 320);
       if (gameState === 'playing') score += 10;
@@ -815,13 +817,19 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
         if (boss.phase === 'duel2' && boss.counters >= 3) { enterFinal(); return; }
         if (boss.phase === 'final' && boss.counters >= 3) { defeatBoss(); return; }
       }
-    } else if (boss.phase === 'duel') {
-      boss.duelRound++;
-      if (boss.duelRound >= 3) { enterSummon(); return; }
+    } else {
+      // Il abaisse sa hache : attaque lourde
+      boss.slashTime = 0.35;
+      if (boss.phase === 'duel') {
+        boss.duelRound++;
+        if (boss.duelRound >= 3) { enterSummon(); return; }
+      }
     }
-    // En phase finale, chaque round de duel est suivi d'une charge frontale
-    if (boss.phase === 'final') { boss.phase = 'charge'; return; }
-    startDuelRound();
+    // Paré ou pas : il se téléporte loin du héros avant le round suivant
+    bossEscape();
+    boss.phase = 'recoil';
+    boss.phaseTimer = 0.55;
+    boss.resumePhase = resumePhase;
   }
 
   function hitBoss(isSpin) {
@@ -855,8 +863,8 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
       spheres.push({
-        x: knight.x + Math.cos(a) * 480,
-        y: knight.y + Math.sin(a) * 480,
+        x: knight.x + Math.cos(a) * 700,
+        y: knight.y + Math.sin(a) * 700,
         fireTimer: 6 + Math.random() * 10,
         bob: Math.random() * Math.PI * 2,
       });
@@ -883,7 +891,19 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     boss.bob += dt * 6;
     boss.cape += dt * 2;
     if (boss.hurtTime > 0) boss.hurtTime -= dt;
+    if (boss.slashTime > 0) boss.slashTime -= dt;
     const d = Math.hypot(boss.x - knight.x, boss.y - knight.y);
+
+    if (boss.phase === 'recoil') {
+      // Il vient de se téléporter loin du héros : bref répit avant le round suivant
+      boss.windup = 0;
+      boss.phaseTimer -= dt;
+      if (boss.phaseTimer <= 0) {
+        boss.phase = boss.resumePhase;
+        if (boss.phase !== 'charge') startDuelRound();
+      }
+      return;
+    }
 
     if (boss.phase === 'intro') {
       // Il tourne autour du héros en se téléportant au hasard pour le déstabiliser
@@ -940,7 +960,10 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     // Duel : s'il n'est pas contré dans la fenêtre, attaque lourde (un cœur) puis repli
     if (boss.phase === 'duel' || boss.phase === 'duel2' || boss.phase === 'final') {
       boss.duelTimer -= dt;
+      // Il lève sa hache pendant les derniers instants de la fenêtre de duel
+      boss.windup = boss.duelTimer > 0 && boss.duelTimer < 0.7 ? 1 - boss.duelTimer / 0.7 : 0;
       if (boss.duelTimer <= 0) {
+        boss.windup = 0;
         hurtKnight();
         shakeTime = 0.4;
         spawnEffect(knight.x, knight.y, '#8a0f0f', 36, 380);
@@ -1358,16 +1381,41 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     ctx.fillRect(-12, -36, 24, 4);
     ctx.fillRect(-2, -36, 4, 12);
 
-    // Lame géante sombre au fil rouge incandescent
-    ctx.strokeStyle = '#3c3f4e'; ctx.lineWidth = 10; ctx.lineCap = 'round';
+    // Hache géante : levée pendant la préparation, abaissée lors de l'attaque lourde
+    let axeAng = -0.95;
+    if (boss.slashTime > 0) axeAng = -0.95 + (1 - boss.slashTime / 0.35) * 1.5;
+    else if (boss.windup > 0) axeAng = -0.95 - boss.windup * 0.9;
+    const hx = 20, hy = 14;
+    const tx = hx + Math.cos(axeAng) * 46, ty = hy + Math.sin(axeAng) * 46;
+    ctx.strokeStyle = '#4a3826'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(tx, ty); ctx.stroke();
+    const px = Math.cos(axeAng + Math.PI / 2), py = Math.sin(axeAng + Math.PI / 2);
+    const bx = tx - Math.cos(axeAng) * 2, by = ty - Math.sin(axeAng) * 2;
+    ctx.fillStyle = boss.hurtTime > 0 ? '#7a2a3a' : '#20242e';
     ctx.beginPath();
-    ctx.moveTo(20, 14); ctx.lineTo(56, -36);
-    ctx.stroke();
-    ctx.strokeStyle = '#ff4a30'; ctx.lineWidth = 3;
+    ctx.moveTo(bx + px * 4, by + py * 4);
+    ctx.quadraticCurveTo(bx + Math.cos(axeAng) * 16 + px * 13, by + Math.sin(axeAng) * 16 + py * 13, bx + Math.cos(axeAng) * 18, by + Math.sin(axeAng) * 18);
+    ctx.quadraticCurveTo(bx + Math.cos(axeAng) * 16 - px * 13, by + Math.sin(axeAng) * 16 - py * 13, bx - px * 4, by - py * 4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#ff4a30'; ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.moveTo(24, 10); ctx.lineTo(56, -36);
+    ctx.arc(bx + Math.cos(axeAng) * 6, by + Math.sin(axeAng) * 6, 13, axeAng - Math.PI / 2, axeAng + Math.PI / 2);
     ctx.stroke();
     ctx.restore();
+
+    // Phase finale : le seigneur noir est enveloppé d'une sphère violette
+    if (boss.phase === 'final' || boss.phase === 'charge' || (boss.phase === 'recoil' && boss.resumePhase === 'charge')) {
+      const pr = boss.radius + 24 + Math.sin(boss.bob) * 4;
+      const bub = ctx.createRadialGradient(boss.x, boss.y, pr * 0.4, boss.x, boss.y, pr);
+      bub.addColorStop(0, 'rgba(150, 80, 220, 0.10)');
+      bub.addColorStop(0.8, 'rgba(140, 70, 210, 0.28)');
+      bub.addColorStop(1, 'rgba(120, 50, 190, 0.45)');
+      ctx.fillStyle = bub;
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, pr, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(190, 130, 255, 0.8)'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, pr, 0, Math.PI * 2); ctx.stroke();
+    }
   }
 
   function drawSpheres() {
@@ -1798,15 +1846,15 @@ Chevaliers maléfiques (après la 1ʳᵉ nuit, 1 sur 10) : 5 coups d'épée (la 
     for (const a of eArrows) {
       const ang = Math.atan2(a.vy, a.vx);
       if (a.isRay) {
-        // Rayon de sphère : faisceau rouge épais
-        ctx.strokeStyle = '#ff2a1a'; ctx.lineWidth = 16; ctx.lineCap = 'round';
+        // Rayon de sphère : faisceau rouge épais (~15 px de large, 60 px de long) pour pouvoir être contré
+        ctx.strokeStyle = '#ff2a1a'; ctx.lineWidth = 15; ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(a.x - Math.cos(ang) * 90, a.y - Math.sin(ang) * 90);
+        ctx.moveTo(a.x - Math.cos(ang) * 60, a.y - Math.sin(ang) * 60);
         ctx.lineTo(a.x, a.y);
         ctx.stroke();
         ctx.fillStyle = '#ffb0a0';
         ctx.beginPath();
-        ctx.arc(a.x, a.y, 13, 0, Math.PI * 2);
+        ctx.arc(a.x, a.y, 10, 0, Math.PI * 2);
         ctx.fill();
       } else {
         ctx.strokeStyle = '#e06a5a'; ctx.lineWidth = 9; ctx.lineCap = 'round';
